@@ -1,0 +1,19 @@
+streamlit
+requests
+fastapi
+uvicorn[standard]
+python-multipart
+psycopg[binary]
+pgvector
+sentence-transformers
+torch
+transformers==4.49.0  # for jinaai/jina-embeddings-v3
+openai
+python-dotenv
+pypdf
+python-docx
+docx2txt
+langchain-community
+langchain-text-splitters
+numpy
+einops
