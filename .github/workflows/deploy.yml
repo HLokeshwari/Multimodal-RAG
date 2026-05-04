@@ -60,7 +60,7 @@ jobs:
       run: |
         az containerapp update \
           --name pacca-api-dev \
-          --resource-group GEN_AI_DEMO \
+          --resource-group paccadocstore-rg \
           --image paccadocstoreacr.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }} \
           --set-env-vars \
             AZURE_API_KEY="${{ secrets.AZURE_API_KEY }}" \
@@ -80,7 +80,7 @@ jobs:
       run: |
         FQDN=$(az containerapp show \
           --name pacca-api-dev \
-          --resource-group GEN_AI_DEMO \
+          --resource-group paccadocstore-rg \
           --query "properties.configuration.ingress.fqdn" -o tsv)
         echo "URL=https://$FQDN" >> $GITHUB_OUTPUT
 
@@ -88,7 +88,7 @@ jobs:
       run: |
         az containerapp update \
           --name pacca-ui-dev \
-          --resource-group GEN_AI_DEMO \
+          --resource-group paccadocstore-rg \
           --image paccadocstoreacr.azurecr.io/pacca-ui:${{ steps.vars.outputs.TAG }} \
           --set-env-vars \
             API_BASE="${{ steps.api_url.outputs.URL }}"
