@@ -10,9 +10,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy UI source files
-COPY app.py ui_utils.py ./
-COPY pages/ ./pages/
+# Copy UI source files from streamlit/ folder
+COPY streamlit/ ./
 
 EXPOSE 8501
 
