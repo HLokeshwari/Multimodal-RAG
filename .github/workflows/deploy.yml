@@ -33,7 +33,7 @@ jobs:
         creds: ${{ secrets.AZURE_CREDENTIALS }}
 
     - name: Login to ACR
-      run: docker login paccadocstoreacr.azurecr.io -u ${{ secrets.ACR_USERNAME }} -p ${{ secrets.ACR_PASSWORD }}
+      run: echo "${{ secrets.ACR_PASSWORD }}" | docker login paccadocstoreacr.azurecr.io -u ${{ secrets.ACR_USERNAME }} --password-stdin
 
     - name: Build and push API image
       run: |
