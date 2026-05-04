@@ -32,8 +32,17 @@ jobs:
       with:
         creds: ${{ secrets.AZURE_CREDENTIALS }}
 
+    - name: Set subscription and install containerapp extension
+      run: |
+        az account set --subscription fa06ce29-ecbf-429a-8801-8c8aaed2fb33
+        az extension add --name containerapp --upgrade --yes
+
     - name: Login to ACR
-      run: echo "${{ secrets.ACR_PASSWORD }}" | docker login paccadocstoreacr.azurecr.io -u ${{ secrets.ACR_USERNAME }} --password-stdin
+      uses: docker/login-action@v3
+      with:
+        registry: paccadocstoreacr.azurecr.io
+        username: ${{ secrets.ACR_USERNAME }}
+        password: ${{ secrets.ACR_PASSWORD }}
 
     - name: Build and push API image
       run: |
@@ -51,7 +60,7 @@ jobs:
       run: |
         az containerapp update \
           --name pacca-api-dev \
-          --resource-group paccadocstore-rg \
+          --resource-group GEN_AI_DEMO \
           --image paccadocstoreacr.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }} \
           --set-env-vars \
             AZURE_API_KEY="${{ secrets.AZURE_API_KEY }}" \
@@ -71,7 +80,7 @@ jobs:
       run: |
         FQDN=$(az containerapp show \
           --name pacca-api-dev \
-          --resource-group paccadocstore-rg \
+          --resource-group GEN_AI_DEMO \
           --query "properties.configuration.ingress.fqdn" -o tsv)
         echo "URL=https://$FQDN" >> $GITHUB_OUTPUT
 
@@ -79,7 +88,7 @@ jobs:
       run: |
         az containerapp update \
           --name pacca-ui-dev \
-          --resource-group paccadocstore-rg \
+          --resource-group GEN_AI_DEMO \
           --image paccadocstoreacr.azurecr.io/pacca-ui:${{ steps.vars.outputs.TAG }} \
           --set-env-vars \
             API_BASE="${{ steps.api_url.outputs.URL }}"
