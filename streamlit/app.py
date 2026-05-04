@@ -3,7 +3,7 @@ import requests
 from ui_utils import show_ingest_status
 
 import os
-API_BASE = os.getenv("API_BASE", "http://localhost:8000")
+API_BASE = os.getenv("API_BASE", "http://localhost:8001")
 
 st.set_page_config(page_title="Pacca Doc Store", layout="wide", page_icon="🗄️")
 show_ingest_status()

@@ -1,7 +1,8 @@
 """
 FastAPI backend for Pacca Doc Store.
 All business logic is accessed through these REST endpoints.
-Run: uvicorn api:app --host 0.0.0.0 --port 8000 --reload
+Run from repo root: uvicorn api:app --host 0.0.0.0 --port 8000 --reload
+(``api.py`` at repo root loads this file; Docker uses a flat copy of ``app/``.)
 """
 
 import os
