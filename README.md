@@ -11,7 +11,7 @@ Queries use **Hybrid Retrieval** (vector cosine + full-text BM25, fused via Reci
 ```
 ┌─────────────────────┐     HTTP/REST      ┌──────────────────────┐
 │  Streamlit UI        │ ── requests ──▶   │  FastAPI  (api.py)    │
-│  app.py + pages/     │ ◀── JSON ──────   │  localhost:8000       │
+│  streamlit/app.py    │ ◀── JSON ──────   │  localhost:8000       │
 └─────────────────────┘                    └────────┬─────────────┘
                                                     │
                           ┌─────────────────────────┼──────────────────────────┐
@@ -41,22 +41,27 @@ Queries use **Hybrid Retrieval** (vector cosine + full-text BM25, fused via Reci
 ## Project Structure
 
 ```
-RAG_AgentBuilder/
-├── app.py                    # Streamlit home page (entry point)
-├── api.py                    # FastAPI backend (all REST endpoints)
-├── db.py                     # DB connection + schema init
-├── ingest.py                 # File ingestion pipeline (chunk → embed → store)
-├── chunker.py                # Paragraph-based chunking with metadata
-├── embedder.py               # Sentence-transformer embeddings
-├── retriever.py              # Hybrid RRF retrieval
-├── llm.py                    # Azure OpenAI answer generation
-├── ui_utils.py               # Shared Streamlit sidebar helpers
-├── pages/
-│   ├── 1_📋_Database.py      # Browse, inspect, delete documents
-│   ├── 2_📤_Upload.py        # Upload & async ingest
-│   └── 3_🔍_Search.py        # Hybrid search + AI answer
-├── .env                      # Environment variables (not committed)
+RAG/
+├── app/                          # Backend (FastAPI)
+│   ├── api.py                    # FastAPI REST endpoints
+│   ├── db.py                     # DB connection + schema init
+│   ├── ingest.py                 # File ingestion pipeline (chunk → embed → store)
+│   ├── chunker.py                # Paragraph-based chunking with metadata
+│   ├── embedder.py               # Sentence-transformer embeddings
+│   ├── retriever.py              # Hybrid RRF retrieval
+│   └── llm.py                    # Azure OpenAI answer generation
+├── streamlit/                    # Frontend (Streamlit UI)
+│   ├── app.py                    # Home page (entry point)
+│   ├── ui_utils.py               # Shared sidebar helpers
+│   └── pages/
+│       ├── 1_📋_Database.py      # Browse, inspect, delete documents
+│       ├── 2_📤_Upload.py        # Upload & async ingest
+│       └── 3_🔍_Search.py        # Hybrid search + AI answer
+├── Dockerfile.api
+├── Dockerfile.ui
+├── docker-compose.yml
 ├── requirements.txt
+├── .env                         
 └── README.md
 ```
 
@@ -247,7 +252,7 @@ EMBED_DIM=1024
 
 ### Step 5 — Enable pgvector on your database
 
-> **This step is mandatory. Skipping it will crash the app on startup.**
+> **This step is mandatory.**
 
 #### Why is this required?
 This app stores document embeddings (1024-dimensional float vectors) in Postgres using the `vector` column type. This type **does not exist in standard Postgres** — it is provided by the **pgvector extension**. Without it:
@@ -270,6 +275,7 @@ The app then runs `CREATE EXTENSION IF NOT EXISTS vector;` automatically on firs
 ### Step 6 — Initialize the database schema (one-time)
 Either run directly:
 ```bash
+cd app
 python db.py
 ```
 Or after starting the app, go to **Upload page → ⚙️ Database Setup → "Initialize / Verify Schema"**.
@@ -280,11 +286,13 @@ This creates the `rag_chunks` table, HNSW vector index, GIN full-text index, and
 
 **Terminal 1 — FastAPI backend:**
 ```bash
+cd app
 uvicorn api:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 **Terminal 2 — Streamlit UI:**
 ```bash
+cd streamlit
 python -m streamlit run app.py
 ```
 

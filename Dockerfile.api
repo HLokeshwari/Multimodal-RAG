@@ -11,8 +11,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy only the backend source files
-COPY api.py db.py ingest.py chunker.py embedder.py retriever.py llm.py ./
+# Copy backend source files from app/ folder
+COPY app/ ./
 
 EXPOSE 8000
 
