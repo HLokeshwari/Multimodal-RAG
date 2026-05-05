@@ -4,7 +4,8 @@ import streamlit as st
 import requests
 from ui_utils import show_ingest_status
 
-API_BASE = os.getenv("API_BASE", "http://localhost:8000")
+API_BASE = os.getenv("API_BASE", "http://localhost:8001")
+_SCHEMA_RESET_PHRASE = "RESET_RAG_CHUNKS"
 
 st.set_page_config(page_title="Upload — Pacca Doc Store", layout="wide", page_icon="📤")
 show_ingest_status()
@@ -23,6 +24,32 @@ with st.expander("⚙️ Database Setup", expanded=False):
             resp.raise_for_status()
         st.success("Schema is ready.")
 
+    st.divider()
+    st.warning(
+        "**Reset schema** drops the entire `rag_chunks` table (all documents and vectors), "
+        "then recreates it using **EMBED_DIM** from the API process environment. "
+        "Use this after changing embedding model or vector width."
+    )
+    reset_confirm = st.text_input(
+        f"Type `{_SCHEMA_RESET_PHRASE}` to enable reset",
+        key="schema_reset_confirm",
+        placeholder=_SCHEMA_RESET_PHRASE,
+    )
+    if st.button("Drop table & recreate schema", type="primary"):
+        if reset_confirm.strip() != _SCHEMA_RESET_PHRASE:
+            st.error("Confirmation phrase does not match.")
+        else:
+            with st.spinner("Resetting database schema…"):
+                resp = requests.post(
+                    f"{API_BASE}/api/schema/reset",
+                    json={"confirm": _SCHEMA_RESET_PHRASE},
+                    timeout=120,
+                )
+            if resp.status_code == 200:
+                st.success(resp.json().get("message", "Schema reset complete."))
+            else:
+                st.error(f"Reset failed ({resp.status_code}): {resp.text}")
+
 st.divider()
 
 # ── Poll active job ───────────────────────────────────────────────────────────
@@ -39,8 +66,13 @@ if job_id:
         total = job.get("total", 1)
         completed = job.get("completed", 0)
         current = job.get("current_file", "")
+        phase = job.get("phase", "running")
+        phase_meta = job.get("phase_meta", {}) or {}
         pct = completed / total if total else 0
         st.progress(pct, text=f"Processing **{current}** ({completed} / {total} files)…")
+        st.caption(f"Stage: `{phase}`")
+        if phase_meta:
+            st.caption(f"Details: `{phase_meta}`")
         st.info("You can navigate to other pages — ingestion continues in the background.")
         time.sleep(2)
         st.rerun()
@@ -73,7 +105,7 @@ if not job_id or (job_id and job.get("status") == "done"):
     st.subheader("Upload Files")
     uploaded_files = st.file_uploader(
         "Drop one or more files here",
-        type=["pdf", "docx", "txt", "md"],
+        type=["pdf", "docx", "txt", "md", "xsd"],
         accept_multiple_files=True,
     )
 
@@ -126,5 +158,4 @@ try:
     else:
         st.info("No documents yet.")
 except Exception as e:
-    st.warning(f"Could not load indexed docs: {e}")
     st.warning(f"Could not load indexed docs: {e}")
