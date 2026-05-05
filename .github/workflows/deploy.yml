@@ -67,13 +67,20 @@ jobs:
             AZURE_DEPLOYMENT_NAME="${{ secrets.AZURE_DEPLOYMENT_NAME }}" \
             AZURE_API_BASE="${{ secrets.AZURE_API_BASE }}" \
             AZURE_API_VERSION="${{ secrets.AZURE_API_VERSION }}" \
+            AZURE_EMBEDDINGS_TARGET_URI="${{ secrets.AZURE_EMBEDDINGS_TARGET_URI }}" \
+            AZURE_EMBEDDINGS_DEPLOYMENT="${{ secrets.AZURE_EMBEDDINGS_DEPLOYMENT }}" \
+            AZURE_EMBEDDINGS_API_VERSION="${{ secrets.AZURE_EMBEDDINGS_API_VERSION }}" \
+            AZURE_EMBEDDINGS_API_KEY="${{ secrets.AZURE_EMBEDDINGS_API_KEY }}" \
             PG_HOST="${{ secrets.PG_HOST }}" \
             PG_PORT="${{ secrets.PG_PORT }}" \
             PG_DB="${{ secrets.PG_DB }}" \
             PG_USER="${{ secrets.PG_USER }}" \
             PG_PASSWORD="${{ secrets.PG_PASSWORD }}" \
-            EMBED_MODEL="jinaai/jina-embeddings-v3" \
-            EMBED_DIM="1024"
+            EMBED_PROVIDER="azure" \
+            EMBED_DIM="3072" \
+            PG_CONNECT_TIMEOUT="10" \
+            PG_POOL_MIN_SIZE="1" \
+            PG_POOL_MAX_SIZE="10"
 
     - name: Get API public URL
       id: api_url
