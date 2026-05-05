@@ -2,7 +2,7 @@
 import streamlit as st
 
 import os
-API_BASE = os.getenv("API_BASE", "http://localhost:8000")
+API_BASE = os.getenv("API_BASE", "http://localhost:8001")
 
 
 def show_ingest_status():

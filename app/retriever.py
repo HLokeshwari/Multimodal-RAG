@@ -1,5 +1,5 @@
 from typing import List, Dict, Any
-from db import get_conn
+from db import get_conn, release_conn
 from embedder import embed_query
 
 
@@ -7,9 +7,10 @@ def rrf_search(query: str, top_k: int = 5, candidates: int = 30, rrf_k: int = 60
     """Hybrid retrieval: pgvector cosine + Postgres full-text, fused via Reciprocal Rank Fusion."""
     qvec = embed_query(query)
     conn = get_conn()
-    with conn.cursor() as cur:
-        cur.execute(
-            f"""
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"""
             WITH vec AS (
                 SELECT id, chunk, doc_name, metadata,
                        ROW_NUMBER() OVER (ORDER BY embedding <=> %s) AS rnk
@@ -38,10 +39,11 @@ def rrf_search(query: str, top_k: int = 5, candidates: int = 30, rrf_k: int = 60
             ORDER BY f.score DESC
             LIMIT %s;
             """,
-            (qvec, qvec, query, query, query, top_k),
-        )
-        rows = cur.fetchall()
-    conn.close()
+                (qvec, qvec, query, query, query, top_k),
+            )
+            rows = cur.fetchall()
+    finally:
+        release_conn(conn)
 
     return [
         {

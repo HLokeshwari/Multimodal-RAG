@@ -47,7 +47,7 @@ RAG/
 │   ├── db.py                     # DB connection + schema init
 │   ├── ingest.py                 # File ingestion pipeline (chunk → embed → store)
 │   ├── chunker.py                # Paragraph-based chunking with metadata
-│   ├── embedder.py               # Sentence-transformer embeddings
+│   ├── embedder.py               # Local SentenceTransformer or Azure OpenAI embeddings
 │   ├── retriever.py              # Hybrid RRF retrieval
 │   └── llm.py                    # Azure OpenAI answer generation
 ├── streamlit/                    # Frontend (Streamlit UI)
@@ -75,7 +75,7 @@ RAG/
 | doc_name      | TEXT             | Source file name                             |
 | chunk_index   | INT              | 0-based paragraph index within document      |
 | chunk         | TEXT             | Paragraph text                               |
-| embedding     | vector(1024)     | Jina v3 embedding (cosine, normalized)       |
+| embedding     | vector(EMBED_DIM) | Dense embedding — local (e.g. Jina) or Azure `text-embedding-3-*` via `dimensions=EMBED_DIM` |
 | metadata      | JSONB            | file_hash, chunk_index, char_len, etc.       |
 | tsv           | TSVECTOR         | Auto-generated full-text column              |
 | created_at    | TIMESTAMPTZ      | Ingest timestamp                             |
@@ -175,12 +175,35 @@ Interactive docs: `http://localhost:8000/docs`
 
 ## Environment Variables (`.env`)
 
+Copy [.env.example](.env.example) to `.env` and fill in secrets. Highlights:
+
+| Variable | When | Purpose |
+|----------|------|---------|
+| `EMBED_PROVIDER` | Always | `local` (default) — SentenceTransformer + `EMBED_MODEL`. `azure` — Azure OpenAI embeddings API. |
+| `EMBED_DIM` | Always | Vector width in Postgres (`vector(EMBED_DIM)`). With `azure`, passed as API `dimensions` (e.g. `1024` for `text-embedding-3-large` without widening the DB). |
+| `EMBED_MODEL` | `local` | Hugging Face model id (e.g. `jinaai/jina-embeddings-v3`). |
+| `AZURE_EMBEDDINGS_ENDPOINT` | `azure` | Base URL from Azure (e.g. `https://….cognitiveservices.azure.com`). |
+| `AZURE_EMBEDDINGS_API_KEY` | `azure` | Key for embeddings resource; omit to reuse `AZURE_API_KEY`. |
+| `AZURE_EMBEDDINGS_DEPLOYMENT` | `azure` | Deployment name matching the portal (e.g. `text-embedding-3-large`). |
+| `AZURE_EMBEDDINGS_API_VERSION` | `azure` | API version string; omit to reuse `AZURE_API_VERSION`. |
+| `AZURE_EMBEDDINGS_BATCH_SIZE` | `azure` | Optional; texts per API call (default `64`). |
+
+**Switching embedding provider or model** changes the vector geometry. Existing rows stay in the DB, but retrieval quality is wrong until you **re-ingest every document**.
+
 ```env
-# Azure OpenAI
+# Azure OpenAI — chat (answer generation)
 AZURE_API_KEY=<your-key>
 AZURE_DEPLOYMENT_NAME=gpt-4o-mini
 AZURE_API_BASE=https://<your-resource>.openai.azure.com/
 AZURE_API_VERSION=2024-08-01-preview
+
+# Azure OpenAI — embeddings (optional; used when EMBED_PROVIDER=azure)
+AZURE_EMBEDDINGS_ENDPOINT=https://<your-resource>.cognitiveservices.azure.com/
+AZURE_EMBEDDINGS_API_KEY=<optional-same-as-AZURE_API_KEY>
+AZURE_EMBEDDINGS_DEPLOYMENT=text-embedding-3-large
+AZURE_EMBEDDINGS_API_VERSION=2024-12-01-preview
+
+EMBED_PROVIDER=local
 
 # Postgres (Azure - active)
 PG_HOST=pgvectordemodb.postgres.database.azure.com
@@ -189,7 +212,7 @@ PG_DB=rag_pgvector
 PG_USER=feppocpgvectoradmin
 PG_PASSWORD=<your-password>
 
-# Embedding model
+# Embeddings — local HF model when EMBED_PROVIDER=local
 EMBED_MODEL=jinaai/jina-embeddings-v3
 EMBED_DIM=1024
 ```
@@ -232,11 +255,18 @@ pip install -r requirements.txt
 Create one in the project root:
 
 ```env
-# Azure OpenAI
+# Azure OpenAI — chat
 AZURE_API_KEY=<your-azure-openai-key>
 AZURE_DEPLOYMENT_NAME=gpt-4o-mini
 AZURE_API_BASE=https://<your-resource>.openai.azure.com/
 AZURE_API_VERSION=2024-08-01-preview
+
+# Azure OpenAI — embeddings (when EMBED_PROVIDER=azure)
+AZURE_EMBEDDINGS_ENDPOINT=https://<your-resource>.cognitiveservices.azure.com/
+AZURE_EMBEDDINGS_DEPLOYMENT=text-embedding-3-large
+AZURE_EMBEDDINGS_API_VERSION=2024-12-01-preview
+
+EMBED_PROVIDER=local
 
 # Postgres
 PG_HOST=<your-postgres-host>
@@ -245,7 +275,7 @@ PG_DB=<your-database-name>
 PG_USER=<your-db-user>
 PG_PASSWORD=<your-db-password>
 
-# Embedding model
+# Embedding model (local path) / dimension for DB + Azure dimensions=
 EMBED_MODEL=jinaai/jina-embeddings-v3
 EMBED_DIM=1024
 ```
@@ -306,9 +336,9 @@ python -m streamlit run app.py
 ## Retrieval Flow
 
 ```
-File ──▶ extract_text ──▶ paragraph_chunks ──▶ Jina v3 embed ──▶ rag_chunks (pgvector + tsv)
+File ──▶ extract_text ──▶ paragraph_chunks ──▶ embed (local or Azure) ──▶ rag_chunks (pgvector + tsv)
 
-Query ──▶ Jina v3 embed ──┐
+Query ──▶ query embed ──┐
                           ▼
                   vector cosine top-N  ──┐
                   full-text tsv top-N ───┤
