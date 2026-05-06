@@ -27,7 +27,6 @@ Queries use **Hybrid Retrieval** (vector cosine + full-text BM25, fused via Reci
 ---
 
 ## Features
-
 - **Multi-page Streamlit UI** — Home, Database CRUD, Upload, Search
 - **FastAPI REST backend** — all business logic exposed as versioned APIs
 - **Async background ingestion** — upload files and navigate freely; ingest runs in background with live progress polling
