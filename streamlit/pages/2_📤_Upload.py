@@ -103,6 +103,7 @@ if job_id:
 
     elif job.get("status") == "done":
         st.subheader("✅ Ingest Complete")
+        any_error = False
         for r in job.get("results", []):
             result = r.get("result")
             orig   = r.get("file", "")
@@ -113,11 +114,24 @@ if job_id:
                 old = result.split(":", 1)[1]
                 st.warning(f"**{orig}** — duplicate of `{old}`, not stored.")
             elif isinstance(result, str) and result.startswith("error:"):
-                st.error(f"**{orig}** — {result[6:]}")
+                any_error = True
+                err_msg = result[6:]
+                # Detect Jina model not found (offline mode or missing cache)
+                if "offline" in err_msg.lower() or "cannot load" in err_msg.lower() or "OSError" in err_msg:
+                    st.error(
+                        f"**{orig}** — Jina model not available in container cache. "
+                        f"Re-deploy the API image (the model is pre-downloaded during Docker build). "
+                        f"Raw error: `{err_msg}`"
+                    )
+                else:
+                    st.error(f"**{orig}** — {err_msg}")
             elif result == 0:
                 st.warning(f"**{orig}** — no chunks extracted.")
             else:
                 st.success(f"**{orig}** → `{doc}` — {result} chunks ingested.")
+
+        if any_error:
+            st.info("💡 If you see a Jina model error, check the API container logs in Azure Portal → pacca-api-dev → Log stream.")
 
         if st.button("Clear results & upload more"):
             st.session_state.ingest_job_id = None
@@ -222,11 +236,16 @@ try:
     params = {"model": view_model}
     if filter_ns:
         params["namespace"] = filter_ns
-    docs = requests.get(
+    _resp = requests.get(
         f"{API_BASE}/api/documents",
         params=params,
         timeout=30,
-    ).json()
+    )
+    if not _resp.ok:
+        st.warning(f"Could not load indexed docs: API returned {_resp.status_code} — {_resp.text[:200] or '(empty response — container may be restarting)'}")
+        docs = []
+    else:
+        docs = _resp.json()
     if docs:
         import pandas as pd
         df = pd.DataFrame(docs)[["namespace", "doc_name", "chunks", "last_updated"]]
