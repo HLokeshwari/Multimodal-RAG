@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.13-slim
 
 WORKDIR /app
 
@@ -8,6 +8,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+
+# ── Pre-download Jina model so it's available offline in the container ────────
+# Pass --build-arg HF_TOKEN=<token> if you hit HuggingFace rate limits.
+ARG HF_TOKEN=""
+RUN if [ -n "$HF_TOKEN" ]; then \
+      export HUGGING_FACE_HUB_TOKEN="$HF_TOKEN"; \
+    fi && \
+    python -c "\
+from sentence_transformers import SentenceTransformer; \
+print('Downloading jinaai/jina-embeddings-v3 ...'); \
+SentenceTransformer('jinaai/jina-embeddings-v3', trust_remote_code=True); \
+print('Jina model downloaded and cached successfully.')"
 
 COPY . .
 
