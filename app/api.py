@@ -21,12 +21,27 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from db import get_conn, init_schema, reset_schema, release_conn
+from contextlib import asynccontextmanager
+from db import get_conn, get_table, init_schema, reset_schema, release_conn, VALID_MODELS, list_namespaces
 from ingest import ingest_file
 from retriever import rrf_search
 from llm import answer
 
-app = FastAPI(title="Pacca Doc Store API", version="1.0.0")
+logger = logging.getLogger("uvicorn.error")
+
+
+@asynccontextmanager
+async def _lifespan(app):
+    """Run schema migrations (incl. ADD COLUMN namespace) on every server start."""
+    try:
+        init_schema("all")
+        logger.info("startup: schema migration complete")
+    except Exception as exc:
+        logger.warning("startup: schema migration failed — %s", exc)
+    yield
+
+
+app = FastAPI(title="Pacca Doc Store API", version="2.0.0", lifespan=_lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -34,10 +49,21 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-logger = logging.getLogger("uvicorn.error")
 
 # ── In-memory job tracker for async ingest ────────────────────────────────────
 _ingest_jobs: dict = {}
+
+_DEFAULT_MODEL = os.getenv("EMBED_PROVIDER", "azure").strip().lower()
+
+
+def _resolve_model(model: str | None) -> str:
+    m = (model or _DEFAULT_MODEL).strip().lower()
+    if m not in VALID_MODELS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid model '{m}'. Valid values: {VALID_MODELS}",
+        )
+    return m
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -47,34 +73,39 @@ _ingest_jobs: dict = {}
 
 class SchemaResetBody(BaseModel):
     """Body for destructive reset; ``confirm`` must match server constant."""
-
     confirm: str
+    model: str = "all"   # "azure", "jina", or "all"
 
 
-_RESET_CONFIRM_PHRASE = "RESET_RAG_CHUNKS"
+_RESET_CONFIRM_PHRASE = "RESET_pacca_doc_store"
 
 
 @app.post("/api/schema/init")
-def api_init_schema():
-    init_schema()
-    return {"status": "ok", "message": "Schema initialized."}
+def api_init_schema(model: str = Query(default="all")):
+    """Initialize schema for one or all embedding models."""
+    if model != "all" and model not in VALID_MODELS:
+        raise HTTPException(status_code=400, detail=f"Invalid model. Valid: {VALID_MODELS + ['all']}")
+    init_schema(model)
+    return {"status": "ok", "message": f"Schema initialized (model={model})."}
 
 
 @app.post("/api/schema/reset")
 def api_reset_schema(body: SchemaResetBody):
     """
-    Drop ``rag_chunks`` (all data) and recreate with current ``EMBED_DIM``.
-    Requires JSON body: ``{"confirm": "RESET_RAG_CHUNKS"}``.
+    Drop and recreate tables for one or all models.
+    Requires JSON body: ``{"confirm": "RESET_pacca_doc_store", "model": "azure"|"jina"|"all"}``.
     """
     if body.confirm != _RESET_CONFIRM_PHRASE:
         raise HTTPException(
             status_code=400,
             detail=f'Pass confirm="{_RESET_CONFIRM_PHRASE}" to drop and recreate the table.',
         )
-    reset_schema()
+    if body.model != "all" and body.model not in VALID_MODELS:
+        raise HTTPException(status_code=400, detail=f"Invalid model. Valid: {VALID_MODELS + ['all']}")
+    reset_schema(body.model)
     return {
         "status": "ok",
-        "message": "Table rag_chunks dropped and recreated with current EMBED_DIM.",
+        "message": f"Tables dropped and recreated (model={body.model}).",
     }
 
 
@@ -83,46 +114,92 @@ def api_reset_schema(body: SchemaResetBody):
 # ══════════════════════════════════════════════════════════════════════════════
 
 @app.get("/api/stats")
-def api_stats():
+def api_stats(model: str = Query(default="all"), namespace: Optional[str] = Query(default=None)):
+    """Return document/chunk counts per model or combined, optionally filtered by namespace."""
+    targets = VALID_MODELS if model == "all" else [_resolve_model(model)]
+    result = {}
     conn = get_conn()
     try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(DISTINCT doc_name), COUNT(*) FROM rag_chunks;")
-            n_docs, n_chunks = cur.fetchone()
-        return {"documents": n_docs, "chunks": n_chunks}
-    except UndefinedTable:
-        return {"documents": 0, "chunks": 0}
+        for m in targets:
+            table = get_table(m)
+            try:
+                with conn.cursor() as cur:
+                    if namespace:
+                        cur.execute(
+                            f"SELECT COUNT(DISTINCT doc_name), COUNT(*) FROM {table} WHERE namespace = %s;",
+                            (namespace,),
+                        )
+                    else:
+                        cur.execute(f"SELECT COUNT(DISTINCT doc_name), COUNT(*) FROM {table};")
+                    n_docs, n_chunks = cur.fetchone()
+                result[m] = {"documents": n_docs, "chunks": n_chunks}
+            except UndefinedTable:
+                result[m] = {"documents": 0, "chunks": 0}
     finally:
         release_conn(conn)
+
+    if model == "all":
+        total_docs   = sum(v["documents"] for v in result.values())
+        total_chunks = sum(v["chunks"]    for v in result.values())
+        return {"documents": total_docs, "chunks": total_chunks, "by_model": result}
+    else:
+        r = result[targets[0]]
+        return {"documents": r["documents"], "chunks": r["chunks"], "by_model": result}
 
 
 # ══════════════════════════════════════════════════════════════════════════════
 #  Documents — list / detail / delete
 # ══════════════════════════════════════════════════════════════════════════════
 
+@app.get("/api/namespaces")
+def api_list_namespaces(model: str = Query(default="azure")):
+    """Return all distinct namespace values for the given model's table."""
+    try:
+        return list_namespaces(_resolve_model(model))
+    except UndefinedTable:
+        return []
+
+
 @app.get("/api/documents")
-def api_list_documents():
+def api_list_documents(model: str = Query(default="azure"), namespace: Optional[str] = Query(default=None)):
+    table = get_table(_resolve_model(model))
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            cur.execute("""
-                SELECT doc_name,
-                       COUNT(*)                          AS chunks,
-                       MIN(created_at)::text             AS first_ingested,
-                       MAX(created_at)::text             AS last_updated,
-                       metadata->>'file_hash'            AS file_hash
-                FROM rag_chunks
-                GROUP BY doc_name, metadata->>'file_hash'
-                ORDER BY MAX(created_at) DESC, doc_name;
-            """)
+            if namespace:
+                cur.execute(f"""
+                    SELECT doc_name,
+                           namespace,
+                           COUNT(*)                          AS chunks,
+                           MIN(created_at)::text             AS first_ingested,
+                           MAX(created_at)::text             AS last_updated,
+                           metadata->>'file_hash'            AS file_hash
+                    FROM {table}
+                    WHERE namespace = %s
+                    GROUP BY doc_name, namespace, metadata->>'file_hash'
+                    ORDER BY MAX(created_at) DESC, doc_name;
+                """, (namespace,))
+            else:
+                cur.execute(f"""
+                    SELECT doc_name,
+                           namespace,
+                           COUNT(*)                          AS chunks,
+                           MIN(created_at)::text             AS first_ingested,
+                           MAX(created_at)::text             AS last_updated,
+                           metadata->>'file_hash'            AS file_hash
+                    FROM {table}
+                    GROUP BY doc_name, namespace, metadata->>'file_hash'
+                    ORDER BY MAX(created_at) DESC, doc_name;
+                """)
             rows = cur.fetchall()
         return [
             {
-                "doc_name": r[0],
-                "chunks": r[1],
-                "first_ingested": r[2],
-                "last_updated": r[3],
-                "file_hash": r[4],
+                "doc_name":       r[0],
+                "namespace":      r[1],
+                "chunks":         r[2],
+                "first_ingested": r[3],
+                "last_updated":   r[4],
+                "file_hash":      r[5],
             }
             for r in rows
         ]
@@ -135,15 +212,17 @@ def api_list_documents():
 @app.get("/api/documents/{doc_name}/chunks")
 def api_get_chunks(
     doc_name: str,
+    model: str = Query(default="azure"),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     include_text: bool = Query(default=True),
 ):
+    table = get_table(_resolve_model(model))
     conn = get_conn()
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT COUNT(*) FROM rag_chunks WHERE doc_name = %s;",
+                f"SELECT COUNT(*) FROM {table} WHERE doc_name = %s;",
                 (doc_name,),
             )
             total = int(cur.fetchone()[0])
@@ -152,32 +231,32 @@ def api_get_chunks(
 
             if include_text:
                 cur.execute(
-                    """
+                    f"""
                     SELECT chunk_index, chunk, metadata
-                    FROM rag_chunks
+                    FROM {table}
                     WHERE doc_name = %s
                     ORDER BY chunk_index
                     LIMIT %s OFFSET %s;
                     """,
                     (doc_name, limit, offset),
                 )
-                rows = cur.fetchall()
+                rows  = cur.fetchall()
                 items = [
                     {"chunk_index": r[0], "chunk": r[1], "metadata": r[2]}
                     for r in rows
                 ]
             else:
                 cur.execute(
-                    """
+                    f"""
                     SELECT chunk_index, metadata, LEFT(chunk, 280)
-                    FROM rag_chunks
+                    FROM {table}
                     WHERE doc_name = %s
                     ORDER BY chunk_index
                     LIMIT %s OFFSET %s;
                     """,
                     (doc_name, limit, offset),
                 )
-                rows = cur.fetchall()
+                rows  = cur.fetchall()
                 items = [
                     {"chunk_index": r[0], "metadata": r[1], "preview": r[2]}
                     for r in rows
@@ -188,11 +267,22 @@ def api_get_chunks(
 
 
 @app.delete("/api/documents/{doc_name}")
-def api_delete_document(doc_name: str):
+def api_delete_document(
+    doc_name: str,
+    model: str = Query(default="azure"),
+    namespace: Optional[str] = Query(default=None),
+):
+    table = get_table(_resolve_model(model))
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            cur.execute("DELETE FROM rag_chunks WHERE doc_name = %s;", (doc_name,))
+            if namespace:
+                cur.execute(
+                    f"DELETE FROM {table} WHERE doc_name = %s AND namespace = %s;",
+                    (doc_name, namespace),
+                )
+            else:
+                cur.execute(f"DELETE FROM {table} WHERE doc_name = %s;", (doc_name,))
             deleted = cur.rowcount
     finally:
         release_conn(conn)
@@ -202,12 +292,13 @@ def api_delete_document(doc_name: str):
 
 
 @app.delete("/api/documents")
-def api_clear_all():
-    """Delete ALL chunks from the table."""
+def api_clear_all(model: str = Query(default="azure")):
+    """Delete ALL chunks from the specified model's table."""
+    table = get_table(_resolve_model(model))
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            cur.execute("DELETE FROM rag_chunks;")
+            cur.execute(f"DELETE FROM {table};")
             deleted = cur.rowcount
     finally:
         release_conn(conn)
@@ -215,11 +306,21 @@ def api_clear_all():
 
 
 @app.get("/api/documents/names")
-def api_doc_names():
+def api_doc_names(
+    model: str = Query(default="azure"),
+    namespace: Optional[str] = Query(default=None),
+):
+    table = get_table(_resolve_model(model))
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            cur.execute("SELECT DISTINCT doc_name FROM rag_chunks ORDER BY doc_name;")
+            if namespace:
+                cur.execute(
+                    f"SELECT DISTINCT doc_name FROM {table} WHERE namespace = %s ORDER BY doc_name;",
+                    (namespace,),
+                )
+            else:
+                cur.execute(f"SELECT DISTINCT doc_name FROM {table} ORDER BY doc_name;")
             names = [r[0] for r in cur.fetchall()]
         return names
     except UndefinedTable:
@@ -232,7 +333,7 @@ def api_doc_names():
 #  Upload / Ingest (async background job)
 # ══════════════════════════════════════════════════════════════════════════════
 
-def _ingest_worker(job_id: str, files_data: list):
+def _ingest_worker(job_id: str, files_data: list, model: str, namespace: str):
     """Background thread that processes ingest jobs.
 
     XSD files are pre-staged together in a single tempdir using their original
@@ -241,7 +342,7 @@ def _ingest_worker(job_id: str, files_data: list):
     """
     job = _ingest_jobs[job_id]
     job["status"] = "running"
-    logger.info("ingest_job id=%s status=running files=%d", job_id, len(files_data))
+    logger.info("ingest_job id=%s model=%s status=running files=%d", job_id, model, len(files_data))
     results = []
 
     xsd_dir: Optional[str] = None
@@ -258,10 +359,10 @@ def _ingest_worker(job_id: str, files_data: list):
     try:
         for i, (orig_name, doc_name, file_bytes, suffix) in enumerate(files_data):
             job["current_file"] = orig_name
-            job["completed"] = i
-            job["phase"] = "preparing_file"
-            job["phase_meta"] = {}
-            tmp_path = None
+            job["completed"]    = i
+            job["phase"]        = "preparing_file"
+            job["phase_meta"]   = {}
+            tmp_path   = None
             cleanup_tmp = False
             try:
                 if (suffix or "").lower() == ".xsd" and orig_name in xsd_paths:
@@ -271,14 +372,18 @@ def _ingest_worker(job_id: str, files_data: list):
                         tmp.write(file_bytes)
                         tmp_path = tmp.name
                     cleanup_tmp = True
-                def _progress(stage: str, **data):
-                    job["phase"] = stage
-                    job["phase_meta"] = data
-                    logger.info("ingest_job id=%s file=%s phase=%s meta=%s", job_id, orig_name, stage, data)
 
-                result = ingest_file(tmp_path, doc_name=doc_name, progress_cb=_progress)
+                def _progress(stage: str, **data):
+                    job["phase"]      = stage
+                    job["phase_meta"] = data
+                    logger.info(
+                        "ingest_job id=%s file=%s phase=%s meta=%s",
+                        job_id, orig_name, stage, data,
+                    )
+
+                result = ingest_file(tmp_path, doc_name=doc_name, model=model, namespace=namespace, progress_cb=_progress)
             except Exception as e:
-                logger.exception("Ingest failed for file=%s doc=%s", orig_name, doc_name)
+                logger.exception("Ingest failed for file=%s doc=%s model=%s", orig_name, doc_name, model)
                 result = f"error:{e}"
             finally:
                 if cleanup_tmp and tmp_path:
@@ -287,16 +392,16 @@ def _ingest_worker(job_id: str, files_data: list):
                     except Exception:
                         pass
             results.append({"file": orig_name, "doc_name": doc_name, "result": result})
-            job["completed"] = i + 1
-            job["results"] = results
-            job["phase"] = "file_done"
+            job["completed"]  = i + 1
+            job["results"]    = results
+            job["phase"]      = "file_done"
             job["phase_meta"] = {"result": result}
     finally:
         if xsd_dir:
             shutil.rmtree(xsd_dir, ignore_errors=True)
 
     job["status"] = "done"
-    job["phase"] = "done"
+    job["phase"]  = "done"
     logger.info("ingest_job id=%s status=done completed=%d/%d", job_id, job["completed"], job["total"])
 
 
@@ -304,34 +409,40 @@ def _ingest_worker(job_id: str, files_data: list):
 async def api_upload(
     files: list[UploadFile] = File(...),
     doc_name: Optional[str] = Form(None),
+    embed_model: str = Form(default="azure"),
+    namespace: str = Form(default="default"),
 ):
     """Upload one or more files. Starts a background ingest job and returns a job_id."""
+    model = _resolve_model(embed_model)
     if not files:
         raise HTTPException(status_code=400, detail="No files provided.")
+    namespace = namespace.strip() or "default"
 
     files_data = []
     for f in files:
         content = await f.read()
-        suffix = os.path.splitext(f.filename)[1]
-        name = (doc_name or f.filename) if len(files) == 1 else f.filename
+        suffix  = os.path.splitext(f.filename)[1]
+        name    = (doc_name or f.filename) if len(files) == 1 else f.filename
         files_data.append((f.filename, name, content, suffix))
 
     job_id = str(uuid.uuid4())
     _ingest_jobs[job_id] = {
-        "status": "starting",
-        "total": len(files_data),
-        "completed": 0,
+        "status":       "starting",
+        "model":        model,
+        "namespace":    namespace,
+        "total":        len(files_data),
+        "completed":    0,
         "current_file": "",
-        "phase": "queued",
-        "phase_meta": {},
-        "results": [],
+        "phase":        "queued",
+        "phase_meta":   {},
+        "results":      [],
     }
 
-    t = threading.Thread(target=_ingest_worker, args=(job_id, files_data), daemon=True)
+    t = threading.Thread(target=_ingest_worker, args=(job_id, files_data, model, namespace), daemon=True)
     t.start()
-    logger.info("ingest_job id=%s status=starting files=%d", job_id, len(files_data))
+    logger.info("ingest_job id=%s model=%s namespace=%s status=starting files=%d", job_id, model, namespace, len(files_data))
 
-    return {"job_id": job_id, "total_files": len(files_data), "status": "starting"}
+    return {"job_id": job_id, "model": model, "namespace": namespace, "total_files": len(files_data), "status": "starting"}
 
 
 @app.get("/api/upload/status/{job_id}")
@@ -349,9 +460,9 @@ def api_upload_status(job_id: str):
         raise HTTPException(
             status_code=404,
             detail={
-                "message": "Job not found.",
+                "message":          "Job not found.",
                 "requested_job_id": job_id,
-                "known_job_ids": list(_ingest_jobs.keys())[-10:],
+                "known_job_ids":    list(_ingest_jobs.keys())[-10:],
             },
         )
     return job
@@ -362,9 +473,11 @@ def api_upload_status(job_id: str):
 # ══════════════════════════════════════════════════════════════════════════════
 
 class SearchRequest(BaseModel):
-    query: str
-    top_k: int = 5
-    filter_docs: list[str] | None = None
+    query:       str
+    model:       str  = "azure"
+    top_k:       int  = 5
+    namespace:   Optional[str]       = None
+    filter_docs: Optional[list[str]] = None
 
 
 @app.post("/api/search")
@@ -372,16 +485,21 @@ def api_search(req: SearchRequest):
     if not req.query.strip():
         raise HTTPException(status_code=400, detail="Query cannot be empty.")
 
-    hits = rrf_search(req.query, top_k=req.top_k)
-
-    if req.filter_docs:
-        hits = [h for h in hits if h["doc_name"] in req.filter_docs]
+    model = _resolve_model(req.model)
+    hits  = rrf_search(
+        req.query,
+        model=model,
+        top_k=req.top_k,
+        namespace=req.namespace,
+        filter_docs=req.filter_docs,
+    )
 
     ans = answer(req.query, hits)
 
     return {
         "answer": ans,
         "chunks": hits,
+        "model":  model,
     }
 
 

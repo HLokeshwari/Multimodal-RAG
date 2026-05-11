@@ -6,10 +6,34 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-EMBED_DIM = int(os.getenv("EMBED_DIM", "1024"))
-# Azure Database for PostgreSQL + pgvector: HNSW indexes cap at this width.
+# ── Model configs ─────────────────────────────────────────────────────────────
+# Each entry: (table_name, embed_dim)
 _PGVECTOR_HNSW_MAX_DIM = int(os.getenv("PGVECTOR_HNSW_MAX_DIM", "2000"))
-USE_HNSW_EMB_INDEX = EMBED_DIM <= _PGVECTOR_HNSW_MAX_DIM
+
+MODEL_CONFIGS = {
+    "azure": {
+        "table":     "pacca_doc_store_azure",
+        "embed_dim": 3072,
+        "use_hnsw":  3072 <= _PGVECTOR_HNSW_MAX_DIM,
+    },
+    "jina": {
+        "table":     "pacca_doc_store_jina",
+        "embed_dim": 1024,
+        "use_hnsw":  1024 <= _PGVECTOR_HNSW_MAX_DIM,
+    },
+}
+
+VALID_MODELS = list(MODEL_CONFIGS.keys())
+
+
+def get_table(model: str) -> str:
+    cfg = MODEL_CONFIGS.get(model)
+    if not cfg:
+        raise ValueError(f"Unknown model '{model}'. Valid: {VALID_MODELS}")
+    return cfg["table"]
+
+
+# ── Connection pool ───────────────────────────────────────────────────────────
 _POOL_MIN = int(os.getenv("PG_POOL_MIN_SIZE", "1"))
 _POOL_MAX = int(os.getenv("PG_POOL_MAX_SIZE", "10"))
 
@@ -61,49 +85,91 @@ def release_conn(conn):
     _POOL.putconn(conn)
 
 
-def reset_schema():
-    """Drop ``rag_chunks`` and all its indexes, then recreate from ``EMBED_DIM``."""
+# ── Schema helpers ────────────────────────────────────────────────────────────
+
+def _create_table_for_model(cur, model: str):
+    """Create the table + indexes for one model (idempotent)."""
+    cfg = MODEL_CONFIGS[model]
+    table     = cfg["table"]
+    embed_dim = cfg["embed_dim"]
+    use_hnsw  = cfg["use_hnsw"]
+
+    cur.execute("CREATE EXTENSION IF NOT EXISTS vector;")
+    cur.execute(f"""
+        CREATE TABLE IF NOT EXISTS {table} (
+            id          BIGSERIAL PRIMARY KEY,
+            doc_name    TEXT NOT NULL,
+            chunk_index INT  NOT NULL,
+            chunk       TEXT NOT NULL,
+            embedding   vector({embed_dim}),
+            metadata    JSONB DEFAULT '{{}}'::jsonb,
+            tsv         tsvector GENERATED ALWAYS AS (to_tsvector('english', chunk)) STORED,
+            created_at  TIMESTAMPTZ DEFAULT NOW(),
+            namespace   TEXT NOT NULL DEFAULT 'default'
+        );
+    """)
+    # Migration: safe no-op if column already exists; assigns 'default' to old rows.
+    cur.execute(f"""
+        ALTER TABLE {table}
+        ADD COLUMN IF NOT EXISTS namespace TEXT NOT NULL DEFAULT 'default';
+    """)
+    cur.execute(f"CREATE INDEX IF NOT EXISTS {table}_tsv_idx ON {table} USING GIN (tsv);")
+    cur.execute(f"CREATE INDEX IF NOT EXISTS {table}_doc_idx ON {table} (doc_name);")
+    cur.execute(f"CREATE INDEX IF NOT EXISTS {table}_ns_idx  ON {table} (namespace);")
+    if use_hnsw:
+        cur.execute(
+            f"CREATE INDEX IF NOT EXISTS {table}_emb_idx "
+            f"ON {table} USING hnsw (embedding vector_cosine_ops);"
+        )
+    else:
+        cur.execute(f"DROP INDEX IF EXISTS {table}_emb_idx;")
+
+
+def init_schema(model: str = "all"):
+    """Create tables for one model or all models (idempotent)."""
+    targets = VALID_MODELS if model == "all" else [model]
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            cur.execute("DROP TABLE IF EXISTS rag_chunks CASCADE;")
+            for m in targets:
+                _create_table_for_model(cur, m)
     finally:
         release_conn(conn)
-    init_schema()
 
 
-def init_schema():
+def reset_schema(model: str = "all"):
+    """Drop and recreate tables for one model or all models."""
+    targets = VALID_MODELS if model == "all" else [model]
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            cur.execute("CREATE EXTENSION IF NOT EXISTS vector;")
-            cur.execute(f"""
-            CREATE TABLE IF NOT EXISTS rag_chunks (
-                id          BIGSERIAL PRIMARY KEY,
-                doc_name    TEXT NOT NULL,
-                chunk_index INT  NOT NULL,
-                chunk       TEXT NOT NULL,
-                embedding   vector({EMBED_DIM}),
-                metadata    JSONB DEFAULT '{{}}'::jsonb,
-                tsv         tsvector GENERATED ALWAYS AS (to_tsvector('english', chunk)) STORED,
-                created_at  TIMESTAMPTZ DEFAULT NOW()
-            );
-        """)
-            cur.execute("CREATE INDEX IF NOT EXISTS rag_chunks_tsv_idx ON rag_chunks USING GIN (tsv);")
-            cur.execute("CREATE INDEX IF NOT EXISTS rag_chunks_doc_idx ON rag_chunks (doc_name);")
-            # On Azure pgvector, ANN indexes are limited to <= 2000 dimensions.
-            # For wider vectors (e.g., 3072), fall back to exact vector scan.
-            if USE_HNSW_EMB_INDEX:
-                cur.execute(
-                    "CREATE INDEX IF NOT EXISTS rag_chunks_emb_idx "
-                    "ON rag_chunks USING hnsw (embedding vector_cosine_ops);"
-                )
-            else:
-                cur.execute("DROP INDEX IF EXISTS rag_chunks_emb_idx;")
+            for m in targets:
+                table = MODEL_CONFIGS[m]["table"]
+                cur.execute(f"DROP TABLE IF EXISTS {table} CASCADE;")
+        with conn.cursor() as cur:
+            for m in targets:
+                _create_table_for_model(cur, m)
+    finally:
+        release_conn(conn)
+
+
+def list_namespaces(model: str) -> list[str]:
+    """Return sorted distinct namespace values for the given model's table."""
+    table = get_table(model)
+    conn  = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"SELECT DISTINCT namespace FROM {table} ORDER BY namespace;")
+            return [r[0] for r in cur.fetchall()]
     finally:
         release_conn(conn)
 
 
 if __name__ == "__main__":
-    init_schema()
-    print("Schema initialized.")
+    try:
+        init_schema("all")
+        print("Schema initialized for all models:")
+        for m, cfg in MODEL_CONFIGS.items():
+            print(f"  {m:6s} → {cfg['table']} (vector dim={cfg['embed_dim']})")
+    finally:
+        _POOL.close()

@@ -66,7 +66,14 @@ RAG/
 
 ---
 
-## Database Schema (`rag_chunks`)
+## Database Schema (Two Tables)
+
+Because pgvector requires a fixed vector dimension per column, this application maintains **two independent tables**, one for each supported embedding model:
+
+| Table | Model | Dimension |
+|-------|-------|-----------|
+| `pacca_doc_store_azure` | Azure OpenAI (`text-embedding-3-large`) | `vector(3072)` |
+| `pacca_doc_store_jina` | JinaAI local model (`jina-embeddings-v3`) | `vector(1024)` |
 
 | Column        | Type             | Purpose                                      |
 |---------------|------------------|----------------------------------------------|
@@ -74,8 +81,8 @@ RAG/
 | doc_name      | TEXT             | Source file name                             |
 | chunk_index   | INT              | 0-based paragraph index within document      |
 | chunk         | TEXT             | Paragraph text                               |
-| embedding     | vector(EMBED_DIM) | Dense embedding — local (e.g. Jina) or Azure `text-embedding-3-*` via `dimensions=EMBED_DIM` |
-| metadata      | JSONB            | file_hash, chunk_index, char_len, etc.       |
+| embedding     | vector(DIM)      | Dense embedding (1024 or 3072 dims)          |
+| metadata      | JSONB            | embed_model, file_hash, chunk_index, etc.    |
 | tsv           | TSVECTOR         | Auto-generated full-text column              |
 | created_at    | TIMESTAMPTZ      | Ingest timestamp                             |
 
@@ -90,6 +97,8 @@ RAG/
 Base URL: `http://localhost:8000`  
 Interactive docs: `http://localhost:8000/docs`
 
+> **Note:** All endpoints that accept a `?model=` query parameter default to `azure` if omitted. Valid models are `"azure"` and `"jina"`.
+
 ### Health
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -98,21 +107,21 @@ Interactive docs: `http://localhost:8000/docs`
 ### Schema
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/api/schema/init` | Initialize / verify DB schema and indexes |
+| POST | `/api/schema/init?model=all` | Initialize / verify DB schema and indexes (azure, jina, or all) |
 
 ### Stats
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/stats` | Total document and chunk counts |
+| GET | `/api/stats?model=all` | Total document and chunk counts (per-model breakdown) |
 
 ### Documents
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/documents` | List all documents with chunk counts and dates |
-| GET | `/api/documents/names` | List document names only (for filters) |
-| GET | `/api/documents/{doc_name}/chunks` | Get all chunks for a specific document |
-| DELETE | `/api/documents/{doc_name}` | Delete a single document and all its chunks |
-| DELETE | `/api/documents` | **Clear entire table** — delete all documents |
+| GET | `/api/documents?model=azure` | List all documents with chunk counts and dates |
+| GET | `/api/documents/names?model=azure` | List document names only (for filters) |
+| GET | `/api/documents/{doc_name}/chunks?model=azure` | Get all chunks for a specific document |
+| DELETE | `/api/documents/{doc_name}?model=azure` | Delete a single document and all its chunks |
+| DELETE | `/api/documents?model=azure` | **Clear table** — delete all documents for the model |
 
 ### Upload (Async Ingest)
 | Method | Endpoint | Description |
@@ -121,13 +130,15 @@ Interactive docs: `http://localhost:8000/docs`
 | GET | `/api/upload/status/{job_id}` | Poll ingest job progress and results |
 
 **Upload request:** `multipart/form-data`  
-- `files` — one or more files (PDF, DOCX, TXT, MD)  
+- `files` — one or more files (PDF, DOCX, TXT, MD, XSD)  
+- `embed_model` — `"azure"` or `"jina"` (determines table and vector type)
 - `doc_name` *(optional)* — override document name (single-file uploads only)
 
 **Job status response:**
 ```json
 {
   "status": "running",
+  "model": "azure",
   "total": 3,
   "completed": 1,
   "current_file": "guidelines.pdf",
@@ -147,6 +158,7 @@ Interactive docs: `http://localhost:8000/docs`
 ```json
 {
   "query": "What is the prior authorization criteria for MRI?",
+  "model": "azure",
   "top_k": 5,
   "filter_docs": ["policy_2024.pdf", "guidelines.pdf"]
 }
@@ -157,6 +169,7 @@ Interactive docs: `http://localhost:8000/docs`
 ```json
 {
   "answer": "According to [policy_2024.pdf#3]...",
+  "model": "azure",
   "chunks": [
     {
       "id": 101,
@@ -176,18 +189,14 @@ Interactive docs: `http://localhost:8000/docs`
 
 Copy [.env.example](.env.example) to `.env` and fill in secrets. Highlights:
 
-| Variable | When | Purpose |
-|----------|------|---------|
-| `EMBED_PROVIDER` | Always | `local` (default) — SentenceTransformer + `EMBED_MODEL`. `azure` — Azure OpenAI embeddings API. |
-| `EMBED_DIM` | Always | Vector width in Postgres (`vector(EMBED_DIM)`). With `azure`, passed as API `dimensions` (e.g. `1024` for `text-embedding-3-large` without widening the DB). |
-| `EMBED_MODEL` | `local` | Hugging Face model id (e.g. `jinaai/jina-embeddings-v3`). |
-| `AZURE_EMBEDDINGS_ENDPOINT` | `azure` | Base URL from Azure (e.g. `https://….cognitiveservices.azure.com`). |
-| `AZURE_EMBEDDINGS_API_KEY` | `azure` | Key for embeddings resource; omit to reuse `AZURE_API_KEY`. |
-| `AZURE_EMBEDDINGS_DEPLOYMENT` | `azure` | Deployment name matching the portal (e.g. `text-embedding-3-large`). |
-| `AZURE_EMBEDDINGS_API_VERSION` | `azure` | API version string; omit to reuse `AZURE_API_VERSION`. |
-| `AZURE_EMBEDDINGS_BATCH_SIZE` | `azure` | Optional; texts per API call (default `64`). |
-
-**Switching embedding provider or model** changes the vector geometry. Existing rows stay in the DB, but retrieval quality is wrong until you **re-ingest every document**.
+| Variable | Purpose |
+|----------|---------|
+| `EMBED_PROVIDER` | Sets default model if not passed by UI (`azure` or `jina`). |
+| `EMBED_MODEL` | Hugging Face model id (default `jinaai/jina-embeddings-v3`). |
+| `AZURE_EMBEDDINGS_ENDPOINT` | Base URL from Azure (e.g. `https://….cognitiveservices.azure.com`). |
+| `AZURE_EMBEDDINGS_API_KEY` | Key for embeddings resource; omit to reuse `AZURE_API_KEY`. |
+| `AZURE_EMBEDDINGS_DEPLOYMENT` | Deployment name matching the portal (e.g. `text-embedding-3-large`). |
+| `AZURE_EMBEDDINGS_API_VERSION` | API version string; omit to reuse `AZURE_API_VERSION`. |
 
 ```env
 # Azure OpenAI — chat (answer generation)
@@ -196,13 +205,13 @@ AZURE_DEPLOYMENT_NAME=gpt-4o-mini
 AZURE_API_BASE=https://<your-resource>.openai.azure.com/
 AZURE_API_VERSION=2024-08-01-preview
 
-# Azure OpenAI — embeddings (optional; used when EMBED_PROVIDER=azure)
+# Azure OpenAI — embeddings (used when model=azure)
 AZURE_EMBEDDINGS_ENDPOINT=https://<your-resource>.cognitiveservices.azure.com/
 AZURE_EMBEDDINGS_API_KEY=<optional-same-as-AZURE_API_KEY>
 AZURE_EMBEDDINGS_DEPLOYMENT=text-embedding-3-large
 AZURE_EMBEDDINGS_API_VERSION=2024-12-01-preview
 
-EMBED_PROVIDER=local
+EMBED_PROVIDER=azure
 
 # Postgres (Azure - active)
 PG_HOST=pgvectordemodb.postgres.database.azure.com
@@ -211,9 +220,8 @@ PG_DB=rag_pgvector
 PG_USER=feppocpgvectoradmin
 PG_PASSWORD=<your-password>
 
-# Embeddings — local HF model when EMBED_PROVIDER=local
+# Local HF embeddings (used when model=jina)
 EMBED_MODEL=jinaai/jina-embeddings-v3
-EMBED_DIM=1024
 ```
 
 ---
@@ -309,7 +317,7 @@ python db.py
 ```
 Or after starting the app, go to **Upload page → ⚙️ Database Setup → "Initialize / Verify Schema"**.
 
-This creates the `rag_chunks` table, HNSW vector index, GIN full-text index, and doc name index.
+This creates the `pacca_doc_store` table, HNSW vector index, GIN full-text index, and doc name index.
 
 ### Step 7 — Start the app (two terminals)
 
@@ -334,21 +342,23 @@ python -m streamlit run app.py
 
 ## Retrieval Flow
 
-```
-File ──▶ extract_text ──▶ paragraph_chunks ──▶ embed (local or Azure) ──▶ rag_chunks (pgvector + tsv)
+```text
+                          ┌─ model="azure" ─▶ Azure text-embed-3 ──▶ pacca_doc_store_azure
+File ──▶ paragraph_chunks ┤
+                          └─ model="jina"  ─▶ Jina local embed   ──▶ pacca_doc_store_jina
 
-Query ──▶ query embed ──┐
-                          ▼
-                  vector cosine top-N  ──┐
-                  full-text tsv top-N ───┤
-                                        ▼
-                           Reciprocal Rank Fusion
-                                        │
-                                        ▼
-                             Top-K context chunks
-                                        │
-                                        ▼
-                          Azure GPT-4o-mini ──▶ Answer (with citations)
+                          ┌─ model="azure" ─▶ query pacca_doc_store_azure ──┐
+Query ──▶ embed (model) ──┤                                                 │
+                          └─ model="jina"  ─▶ query pacca_doc_store_jina  ──┤
+                                                                            ▼
+                                                vector cosine top-N ──┐
+                                                full-text tsv top-N ──┴─▶ Reciprocal Rank Fusion
+                                                                            │
+                                                                            ▼
+                                                                  Top-K context chunks
+                                                                            │
+                                                                            ▼
+                                                      Azure GPT-4o-mini ──▶ Answer (with citations)
 ```
 
 ---
