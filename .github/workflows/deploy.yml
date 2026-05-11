@@ -62,7 +62,7 @@ jobs:
           --name pacca-api-dev \
           --resource-group paccadocstore-rg \
           --image paccadocstoreacr.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }} \
-          --cpu 2 \
+          --cpu 4 \
           --memory 8Gi \
           --set-env-vars \
             AZURE_API_KEY="${{ secrets.AZURE_API_KEY }}" \
