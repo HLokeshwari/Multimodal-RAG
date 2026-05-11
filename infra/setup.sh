@@ -57,6 +57,7 @@ for APP in pacca-ui-dev pacca-ui-prod; do
     --ingress external \
     --registry-server "$ACR_NAME.azurecr.io" \
     --min-replicas 1 \
+    --max-replicas 1 \
     --cpu 0.5 --memory 1Gi
 done
 

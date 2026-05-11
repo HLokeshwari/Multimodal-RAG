@@ -97,5 +97,7 @@ jobs:
           --name pacca-ui-dev \
           --resource-group paccadocstore-rg \
           --image paccadocstoreacr.azurecr.io/pacca-ui:${{ steps.vars.outputs.TAG }} \
+          --min-replicas 1 \
+          --max-replicas 1 \
           --set-env-vars \
             API_BASE="${{ steps.api_url.outputs.URL }}"
