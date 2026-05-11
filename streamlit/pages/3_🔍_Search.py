@@ -3,7 +3,12 @@ import requests
 from ui_utils import show_ingest_status
 
 import os
-API_BASE = os.getenv("API_BASE", "http://localhost:8001")
+API_BASE = os.getenv("API_BASE", "http://localhost:8001/rag")
+
+MODELS = {
+    "azure": "☁️ Azure text-embedding-3-large (3072 dims)",
+    "jina":  "🤖 JinaAI jina-embeddings-v3 (1024 dims)",
+}
 
 st.set_page_config(page_title="Search — Pacca Doc Store", layout="wide", page_icon="🔍")
 show_ingest_status()
@@ -15,12 +20,52 @@ st.divider()
 # ── Sidebar filters ───────────────────────────────────────────────────────────
 with st.sidebar:
     st.header("⚙️ Search Settings")
+
+    # Model selector
+    embed_model = st.radio(
+        "Embedding model",
+        options=list(MODELS.keys()),
+        format_func=lambda m: MODELS[m],
+        key="search_embed_model",
+        help="Must match the model used when the documents were ingested.",
+    )
+
+    st.markdown("---")
     top_k = st.slider("Top-K context chunks", min_value=1, max_value=20, value=5)
+
+    st.markdown("---")
+    st.header("🏷️ Namespace")
+    try:
+        all_namespaces = requests.get(
+            f"{API_BASE}/api/namespaces",
+            params={"model": embed_model},
+            timeout=30,
+        ).json()
+    except Exception:
+        all_namespaces = []
+
+    if all_namespaces:
+        selected_namespace = st.selectbox(
+            "Filter by namespace (blank = all)",
+            options=[""] + all_namespaces,
+            format_func=lambda v: "All namespaces" if v == "" else v,
+            key="search_namespace",
+        ) or None
+    else:
+        selected_namespace = None
+        st.info("No namespaces found yet.")
 
     st.markdown("---")
     st.header("📂 Filter by Document")
     try:
-        all_docs = requests.get(f"{API_BASE}/api/documents/names", timeout=30).json()
+        doc_params = {"model": embed_model}
+        if selected_namespace:
+            doc_params["namespace"] = selected_namespace
+        all_docs = requests.get(
+            f"{API_BASE}/api/documents/names",
+            params=doc_params,
+            timeout=30,
+        ).json()
     except Exception:
         all_docs = []
 
@@ -32,10 +77,15 @@ with st.sidebar:
         )
     else:
         selected_docs = []
-        st.info("No documents indexed yet.")
+        st.info(f"No documents indexed for **{embed_model}** model yet.")
 
 # ── Query input ───────────────────────────────────────────────────────────────
 st.subheader("Ask a Question")
+
+# Show active model badge
+model_label = MODELS.get(embed_model, embed_model)
+st.caption(f"Searching with: **{model_label}**")
+
 query = st.text_area(
     "Your question",
     height=120,
@@ -43,7 +93,7 @@ query = st.text_area(
     label_visibility="collapsed",
 )
 
-run = st.button("🔎 Search & Answer", type="primary", width="stretch")
+run = st.button("🔎 Search & Answer", type="primary", use_container_width=True)
 
 # small muted clear link below the button
 if st.button("✕ Clear", key="clear_btn"):
@@ -57,7 +107,9 @@ if run:
         st.stop()
 
     with st.spinner("Searching & generating answer…"):
-        payload = {"query": query, "top_k": top_k}
+        payload = {"query": query, "top_k": top_k, "model": embed_model}
+        if selected_namespace:
+            payload["namespace"] = selected_namespace
         if selected_docs:
             payload["filter_docs"] = selected_docs
 
@@ -69,7 +121,7 @@ if run:
             st.error(f"Search failed: {e}")
             st.stop()
 
-    ans = data.get("answer", "")
+    ans  = data.get("answer", "")
     hits = data.get("chunks", [])
 
     if not hits:
@@ -86,8 +138,9 @@ if run:
 
     for i, h in enumerate(hits, 1):
         score_pct = min(h["score"] * 1000, 100)
+        ns_label  = h.get("namespace", "default")
         with st.expander(
-            f"#{i} · **{h['doc_name']}** · chunk {h['chunk_index']} · score `{h['score']:.5f}`"
+            f"#{i} · `{ns_label}` · **{h['doc_name']}** · chunk {h['chunk_index']} · score `{h['score']:.5f}`"
         ):
             st.progress(score_pct / 100, text=f"Relevance score: {h['score']:.5f}")
             st.write(h["chunk"])
