@@ -82,6 +82,8 @@ jobs:
             EMBED_PROVIDER="azure" \
             EMBED_DIM="${{ secrets.EMBED_DIM }}" \
             EMBED_MODEL="${{ secrets.EMBED_MODEL }}" \
+            HF_HOME="/root/.cache/huggingface" \
+            HF_HUB_OFFLINE="1" \
             PG_CONNECT_TIMEOUT="10" \
             PG_POOL_MIN_SIZE="1" \
             PG_POOL_MAX_SIZE="10"
