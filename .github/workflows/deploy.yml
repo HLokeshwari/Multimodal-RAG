@@ -78,6 +78,7 @@ jobs:
             PG_PASSWORD="${{ secrets.PG_PASSWORD }}" \
             EMBED_PROVIDER="azure" \
             EMBED_DIM="3072" \
+            EMBED_MODEL="${{ secrets.EMBED_MODEL }}" \
             PG_CONNECT_TIMEOUT="10" \
             PG_POOL_MIN_SIZE="1" \
             PG_POOL_MAX_SIZE="10"
