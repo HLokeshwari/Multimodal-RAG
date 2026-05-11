@@ -43,7 +43,7 @@ for APP in pacca-api-dev pacca-api-prod; do
     --ingress external \
     --registry-server "$ACR_NAME.azurecr.io" \
     --min-replicas 1 \
-    --cpu 2 --memory 8Gi
+    --cpu 4 --memory 8Gi
 done
 
 echo "==> Creating UI Container Apps (dev + prod)..."
