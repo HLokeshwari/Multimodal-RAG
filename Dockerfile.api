@@ -14,10 +14,16 @@ RUN pip install --no-cache-dir -r requirements.txt
 ARG HF_TOKEN=""
 ENV HF_HOME=/root/.cache/huggingface
 RUN for attempt in 1 2 3 4 5; do \
-      echo "Downloading jinaai/jina-embeddings-v3 (attempt ${attempt}/5)..." && \
+      echo "Downloading Jina model + dependencies (attempt ${attempt}/5)..." && \
       HF_TOKEN="${HF_TOKEN}" HUGGING_FACE_HUB_TOKEN="${HF_TOKEN}" \
-        python -c "from huggingface_hub import snapshot_download; snapshot_download('jinaai/jina-embeddings-v3')" \
-      && echo "Jina model downloaded successfully." && break \
+        python -c "\
+from huggingface_hub import snapshot_download; \
+snapshot_download('jinaai/xlm-roberta-flash-implementation'); \
+snapshot_download('jinaai/jina-embeddings-v3'); \
+from sentence_transformers import SentenceTransformer; \
+SentenceTransformer('jinaai/jina-embeddings-v3', trust_remote_code=True); \
+print('All Jina dependencies cached successfully.')" \
+      && break \
       || { echo "Attempt ${attempt} failed, retrying in 30s..."; sleep 30; }; \
     done
 
