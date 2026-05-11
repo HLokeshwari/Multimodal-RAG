@@ -7,6 +7,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
+# Install torch CPU-only FIRST (before requirements.txt) to avoid pulling 2.5GB of CUDA libs.
+# Azure Container Apps runs on CPU — CUDA is not available or needed.
+RUN pip install --no-cache-dir \
+    torch --index-url https://download.pytorch.org/whl/cpu
 RUN pip install --no-cache-dir -r requirements.txt
 
 # ── Pre-download Jina model into the image so no runtime network call is needed ──
