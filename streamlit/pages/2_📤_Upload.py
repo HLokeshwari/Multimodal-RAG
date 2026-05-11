@@ -138,6 +138,13 @@ if job_id:
             st.rerun()
         st.divider()
 
+    elif job.get("status") not in ("starting", "running", "done"):
+        # Job is in an unexpected state (e.g. "error") — clear it so the upload form is visible.
+        st.warning(f"Previous ingest job `{job_id}` has status `{job.get('status')}`. Clearing stale job.")
+        st.session_state.ingest_job_id = None
+        job_id = None
+        st.rerun()
+
 # ── File uploader ─────────────────────────────────────────────────────────────
 if not job_id or (job_id and job.get("status") == "done"):
     st.subheader("Upload Files")
