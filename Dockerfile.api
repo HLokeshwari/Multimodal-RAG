@@ -9,17 +9,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# ── Pre-download Jina model so it's available offline in the container ────────
-# Pass --build-arg HF_TOKEN=<token> if you hit HuggingFace rate limits.
+# ── Pre-download Jina model into the image so no runtime network call is needed ──
+# Pass --build-arg HF_TOKEN=<your_hf_token> if you hit HuggingFace rate limits.
 ARG HF_TOKEN=""
-RUN if [ -n "$HF_TOKEN" ]; then \
-      export HUGGING_FACE_HUB_TOKEN="$HF_TOKEN"; \
-    fi && \
-    python -c "\
-from sentence_transformers import SentenceTransformer; \
-print('Downloading jinaai/jina-embeddings-v3 ...'); \
-SentenceTransformer('jinaai/jina-embeddings-v3', trust_remote_code=True); \
-print('Jina model downloaded and cached successfully.')"
+ENV HF_HOME=/root/.cache/huggingface
+RUN for attempt in 1 2 3 4 5; do \
+      echo "Downloading jinaai/jina-embeddings-v3 (attempt ${attempt}/5)..." && \
+      HF_TOKEN="${HF_TOKEN}" HUGGING_FACE_HUB_TOKEN="${HF_TOKEN}" \
+        python -c "from huggingface_hub import snapshot_download; snapshot_download('jinaai/jina-embeddings-v3')" \
+      && echo "Jina model downloaded successfully." && break \
+      || { echo "Attempt ${attempt} failed, retrying in 30s..."; sleep 30; }; \
+    done
 
 COPY . .
 
