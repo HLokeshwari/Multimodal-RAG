@@ -88,15 +88,6 @@ jobs:
             PG_POOL_MIN_SIZE="1" \
             PG_POOL_MAX_SIZE="10"
 
-    - name: Get API public URL
-      id: api_url
-      run: |
-        FQDN=$(az containerapp show \
-          --name pacca-api-dev \
-          --resource-group paccadocstore-rg \
-          --query "properties.configuration.ingress.fqdn" -o tsv)
-        echo "URL=https://$FQDN" >> $GITHUB_OUTPUT
-
     - name: Deploy UI Container App
       run: |
         az containerapp update \
@@ -106,4 +97,4 @@ jobs:
           --min-replicas 1 \
           --max-replicas 1 \
           --set-env-vars \
-            API_BASE="${{ steps.api_url.outputs.URL }}"
+            API_BASE="https://emidsmcpserver.calmdesert-5efdbf81.eastus.azurecontainerapps.io/rag"
