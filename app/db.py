@@ -129,6 +129,23 @@ def _create_table_for_model(cur, model: str):
     else:
         cur.execute(f"DROP INDEX IF EXISTS {table}_emb_idx;")
 
+    # ── Optional pg_trgm trigram index for technical identifier matching ───
+    # Enabled via ENABLE_TRIGRAM_SEARCH=true.  Falls back gracefully if
+    # the pg_trgm extension is unavailable on the PostgreSQL server.
+    if os.getenv("ENABLE_TRIGRAM_SEARCH", "").lower() in ("1", "true", "yes"):
+        try:
+            cur.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm;")
+            cur.execute(
+                f"CREATE INDEX IF NOT EXISTS {table}_trgm_idx "
+                f"ON {table} USING GIN (chunk gin_trgm_ops);"
+            )
+        except Exception as exc:
+            import logging
+            logging.getLogger("uvicorn.error").warning(
+                "db: pg_trgm index creation failed for %s — trigram search disabled: %s",
+                table, exc,
+            )
+
 
 def init_schema(model: str = "all"):
     """Create tables for one model or all models (idempotent)."""

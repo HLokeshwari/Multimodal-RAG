@@ -25,7 +25,7 @@ from contextlib import asynccontextmanager
 from db import get_conn, get_table, init_schema, reset_schema, release_conn, VALID_MODELS, list_namespaces
 from ingest import ingest_file
 from multimodal_ingest import multimodal_ingest_file, pdf_has_images
-from retriever import rrf_search
+from retriever import rrf_search, expand_chunks_with_neighbors
 from multimodal_retriever import multimodal_search
 from llm import answer, multimodal_answer
 
@@ -485,6 +485,11 @@ def api_upload_status(job_id: str):
 #  Search + Answer
 # ══════════════════════════════════════════════════════════════════════════════
 
+# Chunks with an RRF score below this threshold are considered irrelevant and
+# excluded from the LLM context to prevent hallucinations from weak matches.
+_MIN_RRF_SCORE = float(os.getenv("MIN_RRF_SCORE", "0.005"))
+
+
 class SearchRequest(BaseModel):
     query:       str
     model:       str  = "azure"
@@ -493,12 +498,41 @@ class SearchRequest(BaseModel):
     filter_docs: Optional[list[str]] = None
 
 
+def _filter_by_relevance(hits: list, min_score: float = _MIN_RRF_SCORE) -> list:
+    """Remove chunks whose RRF score is below the minimum relevance threshold."""
+    return [h for h in hits if h.get("score", 0) >= min_score]
+
+
 @app.post("/api/search")
 def api_search(req: SearchRequest):
     if not req.query.strip():
         raise HTTPException(status_code=400, detail="Query cannot be empty.")
 
     model = _resolve_model(req.model)
+
+    # Warn if the target table has no documents
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            table = get_table(model)
+            cur.execute(f"SELECT EXISTS (SELECT 1 FROM {table} LIMIT 1);")
+            has_rows = cur.fetchone()[0]
+    except Exception:
+        has_rows = True  # assume populated if check fails
+    finally:
+        release_conn(conn)
+
+    if not has_rows:
+        return {
+            "answer": (
+                f"⚠️ The {model} table is empty — no documents have been ingested with "
+                f"model='{model}' yet. Please upload documents using this model first, "
+                f"or switch to a different model."
+            ),
+            "chunks": [],
+            "model":  model,
+        }
+
     hits  = rrf_search(
         req.query,
         model=model,
@@ -507,10 +541,34 @@ def api_search(req: SearchRequest):
         filter_docs=req.filter_docs,
     )
 
-    ans = answer(req.query, hits)
+    relevant = _filter_by_relevance(hits)
+    if not relevant:
+        return {
+            "answer": "No sufficiently relevant context was found for this query in the indexed documents.",
+            "chunks": hits,
+            "model":  model,
+        }
+
+    # Model-mismatch warning: check if docs were embedded with a different model
+    mismatch_warning = ""
+    if relevant:
+        first_meta = relevant[0].get("metadata") or {}
+        embed_model = first_meta.get("embed_model", "")
+        if embed_model and embed_model != model:
+            mismatch_warning = (
+                f"⚠️ Warning: These documents were embedded with model='{embed_model}' "
+                f"but you are searching with model='{model}'. This may produce poor results. "
+                f"Re-ingest the documents with model='{model}' or switch your search model "
+                f"to '{embed_model}'.\n\n"
+            )
+
+    # Expand each chunk with its N-1/N+1 neighbors for fuller context
+    enriched = expand_chunks_with_neighbors(relevant, model=model)
+
+    ans = answer(req.query, enriched)
 
     return {
-        "answer": ans,
+        "answer": mismatch_warning + ans,
         "chunks": hits,
         "model":  model,
     }
@@ -530,6 +588,28 @@ def api_search_multimodal(req: MultimodalSearchRequest):
     if not req.query.strip():
         raise HTTPException(status_code=400, detail="Query cannot be empty.")
 
+    # Warn if the CLIP table has no documents
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            table = get_table("clip")
+            cur.execute(f"SELECT EXISTS (SELECT 1 FROM {table} LIMIT 1);")
+            has_rows = cur.fetchone()[0]
+    except Exception:
+        has_rows = True
+    finally:
+        release_conn(conn)
+
+    if not has_rows:
+        return {
+            "answer": (
+                "⚠️ The CLIP table is empty — no documents have been ingested with "
+                "model='clip' yet. Please upload documents using the CLIP model first."
+            ),
+            "chunks": [],
+            "model":  "clip",
+        }
+
     hits = multimodal_search(
         req.query,
         top_k=req.top_k,
@@ -538,7 +618,18 @@ def api_search_multimodal(req: MultimodalSearchRequest):
         type_filter=req.type_filter,
     )
 
-    ans = multimodal_answer(req.query, hits)
+    relevant = _filter_by_relevance(hits)
+    if not relevant:
+        return {
+            "answer": "No sufficiently relevant context was found for this query in the indexed documents.",
+            "chunks": hits,
+            "model":  "clip",
+        }
+
+    # Expand text chunks with surrounding context
+    enriched = expand_chunks_with_neighbors(relevant, model="clip")
+
+    ans = multimodal_answer(req.query, enriched)
 
     return {
         "answer": ans,
