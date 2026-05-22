@@ -19,3 +19,6 @@ langchain-text-splitters
 numpy
 einops
 lxml
+PyMuPDF        # fitz — PDF image extraction for multimodal RAG
+Pillow         # PIL images used by CLIP image encoder
+

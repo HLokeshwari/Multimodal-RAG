@@ -8,13 +8,17 @@ API_BASE = os.getenv("API_BASE", "http://localhost:8001/rag")
 MODELS = {
     "azure": "☁️ Azure text-embedding-3-large (3072 dims)",
     "jina":  "🤖 JinaAI jina-embeddings-v3 (1024 dims)",
+    "clip":  "🖼️ CLIP clip-vit-base-patch32 (512 dims) — Multimodal",
 }
 
 st.set_page_config(page_title="Search — Pacca Doc Store", layout="wide", page_icon="🔍")
 show_ingest_status()
 
 st.title("🔍 Search & Ask")
-st.caption("Hybrid RRF retrieval (vector + full-text) with AI-generated answers via Azure OpenAI.")
+st.caption(
+    "Hybrid RRF retrieval (vector + full-text) with AI-generated answers via Azure OpenAI. "
+    "Select **CLIP** model to search documents that contain images."
+)
 st.divider()
 
 # ── Sidebar filters ───────────────────────────────────────────────────────────
@@ -107,14 +111,23 @@ if run:
         st.stop()
 
     with st.spinner("Searching & generating answer…"):
-        payload = {"query": query, "top_k": top_k, "model": embed_model}
-        if selected_namespace:
-            payload["namespace"] = selected_namespace
-        if selected_docs:
-            payload["filter_docs"] = selected_docs
+        if embed_model == "clip":
+            payload = {"query": query, "top_k": top_k}
+            if selected_namespace:
+                payload["namespace"] = selected_namespace
+            if selected_docs:
+                payload["filter_docs"] = selected_docs
+            endpoint = f"{API_BASE}/api/search/multimodal"
+        else:
+            payload = {"query": query, "top_k": top_k, "model": embed_model}
+            if selected_namespace:
+                payload["namespace"] = selected_namespace
+            if selected_docs:
+                payload["filter_docs"] = selected_docs
+            endpoint = f"{API_BASE}/api/search"
 
         try:
-            resp = requests.post(f"{API_BASE}/api/search", json=payload, timeout=120)
+            resp = requests.post(endpoint, json=payload, timeout=120)
             resp.raise_for_status()
             data = resp.json()
         except Exception as e:
@@ -139,11 +152,26 @@ if run:
     for i, h in enumerate(hits, 1):
         score_pct = min(h["score"] * 1000, 100)
         ns_label  = h.get("namespace", "default")
+        chunk_type = h.get("type") or (h.get("metadata") or {}).get("type", "text")
+        type_icon  = "🖼️" if chunk_type == "image" else "📝"
         with st.expander(
-            f"#{i} · `{ns_label}` · **{h['doc_name']}** · chunk {h['chunk_index']} · score `{h['score']:.5f}`"
+            f"#{i} {type_icon} · `{ns_label}` · **{h['doc_name']}** · chunk {h['chunk_index']} · score `{h['score']:.5f}`"
         ):
             st.progress(score_pct / 100, text=f"Relevance score: {h['score']:.5f}")
-            st.write(h["chunk"])
+            if chunk_type == "image":
+                meta = h.get("metadata") or {}
+                img_b64 = meta.get("image_base64", "")
+                if img_b64:
+                    import base64
+                    st.image(
+                        base64.b64decode(img_b64),
+                        caption=f"Page {meta.get('page_number', '?')} — {h['doc_name']}",
+                        use_container_width=True,
+                    )
+                else:
+                    st.write(h["chunk"])
+            else:
+                st.write(h["chunk"])
             with st.container():
                 st.caption("Metadata")
                 st.json(h["metadata"], expanded=False)

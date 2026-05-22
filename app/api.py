@@ -24,8 +24,10 @@ load_dotenv()
 from contextlib import asynccontextmanager
 from db import get_conn, get_table, init_schema, reset_schema, release_conn, VALID_MODELS, list_namespaces
 from ingest import ingest_file
+from multimodal_ingest import multimodal_ingest_file, pdf_has_images
 from retriever import rrf_search
-from llm import answer
+from multimodal_retriever import multimodal_search
+from llm import answer, multimodal_answer
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -381,7 +383,18 @@ def _ingest_worker(job_id: str, files_data: list, model: str, namespace: str):
                         job_id, orig_name, stage, data,
                     )
 
-                result = ingest_file(tmp_path, doc_name=doc_name, model=model, namespace=namespace, progress_cb=_progress)
+                if model == "clip":
+                    result = multimodal_ingest_file(
+                        tmp_path,
+                        doc_name=doc_name,
+                        namespace=namespace,
+                        progress_cb=_progress,
+                    )
+                    # Normalise the dict result to a printable chunk count
+                    if isinstance(result, dict):
+                        result = result["text_chunks"] + result["images"]
+                else:
+                    result = ingest_file(tmp_path, doc_name=doc_name, model=model, namespace=namespace, progress_cb=_progress)
             except Exception as e:
                 logger.exception("Ingest failed for file=%s doc=%s model=%s", orig_name, doc_name, model)
                 result = f"error:{e}"
@@ -500,6 +513,74 @@ def api_search(req: SearchRequest):
         "answer": ans,
         "chunks": hits,
         "model":  model,
+    }
+
+
+class MultimodalSearchRequest(BaseModel):
+    query:       str
+    top_k:       int  = 5
+    namespace:   Optional[str]       = None
+    filter_docs: Optional[list[str]] = None
+    type_filter: Optional[str]       = None  # "text", "image", or None for both
+
+
+@app.post("/api/search/multimodal")
+def api_search_multimodal(req: MultimodalSearchRequest):
+    """Hybrid multimodal search over the CLIP table (text + image chunks)."""
+    if not req.query.strip():
+        raise HTTPException(status_code=400, detail="Query cannot be empty.")
+
+    hits = multimodal_search(
+        req.query,
+        top_k=req.top_k,
+        namespace=req.namespace,
+        filter_docs=req.filter_docs,
+        type_filter=req.type_filter,
+    )
+
+    ans = multimodal_answer(req.query, hits)
+
+    return {
+        "answer": ans,
+        "chunks": hits,
+        "model":  "clip",
+    }
+
+
+@app.post("/api/detect")
+async def api_detect(file: UploadFile = File(...)):
+    """
+    Inspect an uploaded PDF and report whether it contains embedded images.
+    The UI uses this to suggest the CLIP (multimodal) model to the user.
+    """
+    suffix = os.path.splitext(file.filename)[1].lower()
+    if suffix != ".pdf":
+        return {
+            "has_images": False,
+            "suggestion": "azure",
+            "reason": "Not a PDF — image detection only applies to PDFs.",
+        }
+
+    content = await file.read()
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
+        tmp.write(content)
+        tmp_path = tmp.name
+    try:
+        has_imgs = pdf_has_images(tmp_path)
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except Exception:
+            pass
+
+    return {
+        "has_images": has_imgs,
+        "suggestion": "clip" if has_imgs else "azure",
+        "reason": (
+            "PDF contains embedded images — CLIP multimodal model recommended."
+            if has_imgs
+            else "PDF appears text-only — Azure or Jina model recommended."
+        ),
     }
 
 

@@ -13,7 +13,7 @@ _JINA_MODEL_NAME  = os.getenv("EMBED_MODEL", "jinaai/jina-embeddings-v3")
 _AZURE_BATCH      = max(1, int(os.getenv("AZURE_EMBEDDINGS_BATCH_SIZE", "64")))
 
 # Per-model dimensions
-DIMS = {"azure": 3072, "jina": 1024}
+DIMS = {"azure": 3072, "jina": 1024, "clip": 512}
 
 
 def _l2_normalize_rows(vecs: np.ndarray) -> np.ndarray:
@@ -129,19 +129,101 @@ def _jina_embed_query(text: str) -> np.ndarray:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
+# ── CLIP (multimodal: unified text + image embedding, 512-dim) ───────────────
+
+@lru_cache(maxsize=1)
+def _clip_model_and_processor():
+    from transformers import CLIPProcessor, CLIPModel
+    import torch
+
+    model = CLIPModel.from_pretrained("openai/clip-vit-base-patch32")
+    processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
+    model.eval()
+    return model, processor
+
+
+def _clip_embed_texts(texts: List[str]) -> np.ndarray:
+    import torch
+
+    model, processor = _clip_model_and_processor()
+    results = []
+    for text in texts:
+        inputs = processor(
+            text=text,
+            return_tensors="pt",
+            padding=True,
+            truncation=True,
+            max_length=77,
+        )
+        with torch.no_grad():
+            # Use text_model + text_projection directly to avoid transformers
+            # version differences where get_text_features() returns a dataclass
+            # (BaseModelOutputWithPooling) instead of a raw tensor.
+            text_out = model.text_model(
+                input_ids=inputs["input_ids"],
+                attention_mask=inputs.get("attention_mask"),
+            )
+            features = model.text_projection(text_out.pooler_output)
+            features = features / features.norm(dim=-1, keepdim=True)
+            results.append(features.squeeze().numpy())
+    return _l2_normalize_rows(np.array(results, dtype=np.float32))
+
+
+def _clip_embed_images(images) -> np.ndarray:
+    """images: list of PIL Image objects."""
+    import torch
+
+    model, processor = _clip_model_and_processor()
+    results = []
+    for image in images:
+        inputs = processor(images=image, return_tensors="pt")
+        with torch.no_grad():
+            # Use vision_model + visual_projection directly — same reason as above.
+            vision_out = model.vision_model(
+                pixel_values=inputs["pixel_values"],
+            )
+            features = model.visual_projection(vision_out.pooler_output)
+            features = features / features.norm(dim=-1, keepdim=True)
+            results.append(features.squeeze().numpy())
+    return _l2_normalize_rows(np.array(results, dtype=np.float32))
+
+
+def clip_embed_texts(texts: List[str]) -> np.ndarray:
+    """Embed texts using CLIP text encoder (512-dim unified space)."""
+    if not texts:
+        return np.zeros((0, DIMS["clip"]), dtype=np.float32)
+    return _clip_embed_texts(texts)
+
+
+def clip_embed_query(text: str) -> np.ndarray:
+    """Embed a single query using CLIP text encoder (512-dim)."""
+    return _clip_embed_texts([text])[0]
+
+
+def clip_embed_images(images) -> np.ndarray:
+    """Embed PIL images using CLIP image encoder (512-dim unified space)."""
+    if not images:
+        return np.zeros((0, DIMS["clip"]), dtype=np.float32)
+    return _clip_embed_images(images)
+
+
+# ── Public API ────────────────────────────────────────────────────────────────
+
 def embed_passages(texts: List[str], model: str | None = None) -> np.ndarray:
     """Embed a list of passage texts.
 
     Args:
         texts: texts to embed.
-        model: "azure" or "jina". Defaults to EMBED_PROVIDER env var.
+        model: "azure", "jina", or "clip". Defaults to EMBED_PROVIDER env var.
     """
     m = (model or _DEFAULT_PROVIDER).lower()
     if m == "azure":
         return _azure_embed_passages(texts)
     if m == "jina":
         return _jina_embed_passages(texts)
-    raise ValueError(f"Unknown embed model '{m}'. Use 'azure' or 'jina'.")
+    if m == "clip":
+        return clip_embed_texts(texts)
+    raise ValueError(f"Unknown embed model '{m}'. Use 'azure', 'jina', or 'clip'.")
 
 
 def embed_query(text: str, model: str | None = None) -> np.ndarray:
@@ -149,11 +231,13 @@ def embed_query(text: str, model: str | None = None) -> np.ndarray:
 
     Args:
         text: query to embed.
-        model: "azure" or "jina". Defaults to EMBED_PROVIDER env var.
+        model: "azure", "jina", or "clip". Defaults to EMBED_PROVIDER env var.
     """
     m = (model or _DEFAULT_PROVIDER).lower()
     if m == "azure":
         return _azure_embed_query(text)
     if m == "jina":
         return _jina_embed_query(text)
-    raise ValueError(f"Unknown embed model '{m}'. Use 'azure' or 'jina'.")
+    if m == "clip":
+        return clip_embed_query(text)
+    raise ValueError(f"Unknown embed model '{m}'. Use 'azure', 'jina', or 'clip'.")

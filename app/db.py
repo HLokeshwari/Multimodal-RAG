@@ -21,6 +21,11 @@ MODEL_CONFIGS = {
         "embed_dim": 1024,
         "use_hnsw":  1024 <= _PGVECTOR_HNSW_MAX_DIM,
     },
+    "clip": {
+        "table":     "pacca_doc_store_clip",
+        "embed_dim": 512,
+        "use_hnsw":  512 <= _PGVECTOR_HNSW_MAX_DIM,
+    },
 }
 
 VALID_MODELS = list(MODEL_CONFIGS.keys())
