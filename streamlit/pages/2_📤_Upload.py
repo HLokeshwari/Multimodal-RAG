@@ -10,6 +10,7 @@ _SCHEMA_RESET_PHRASE = "RESET_pacca_doc_store"
 MODELS = {
     "azure": "☁️ Azure text-embedding-3-large (3072 dims)",
     "jina":  "🤖 JinaAI jina-embeddings-v3 (1024 dims)",
+    "clip":  "🖼️ CLIP clip-vit-base-patch32 (512 dims) — Multimodal (text + images)",
 }
 
 st.set_page_config(page_title="Upload — Pacca Doc Store", layout="wide", page_icon="📤")
@@ -26,8 +27,8 @@ with st.expander("⚙️ Database Setup", expanded=False):
 
     schema_model = st.radio(
         "Initialize schema for",
-        options=["all", "azure", "jina"],
-        format_func=lambda m: "🔄 Both models" if m == "all" else MODELS.get(m, m),
+        options=["all", "azure", "jina", "clip"],
+        format_func=lambda m: "🔄 All models" if m == "all" else MODELS.get(m, m),
         horizontal=True,
         key="schema_init_model",
     )
@@ -48,8 +49,8 @@ with st.expander("⚙️ Database Setup", expanded=False):
     )
     reset_model = st.radio(
         "Reset schema for",
-        options=["all", "azure", "jina"],
-        format_func=lambda m: "🔄 Both models (DANGER)" if m == "all" else MODELS.get(m, m),
+        options=["all", "azure", "jina", "clip"],
+        format_func=lambda m: "🔄 All models (DANGER)" if m == "all" else MODELS.get(m, m),
         horizontal=True,
         key="schema_reset_model",
     )
@@ -173,6 +174,28 @@ if not job_id or (job_id and job.get("status") == "done"):
         type=["pdf", "docx", "txt", "md", "xsd"],
         accept_multiple_files=True,
     )
+
+    # ── Auto-detect: check if any uploaded PDF has images ─────────────────────
+    if uploaded_files:
+        pdf_files = [f for f in uploaded_files if f.name.lower().endswith(".pdf")]
+        if pdf_files and embed_model == "clip":
+            with st.spinner("Scanning PDF(s) for embedded images…"):
+                for pdf_file in pdf_files:
+                    try:
+                        detect_resp = requests.post(
+                            f"{API_BASE}/api/detect",
+                            files=[("file", (pdf_file.name, pdf_file.getvalue(), "application/pdf"))],
+                            timeout=30,
+                        )
+                        if detect_resp.status_code == 200:
+                            det = detect_resp.json()
+                            if det.get("has_images"):
+                                st.info(
+                                    f"🖼️ **{pdf_file.name}** contains embedded images — "
+                                    f"CLIP will index both text and images."
+                                )
+                    except Exception:
+                        pass  # detection is advisory — never block upload
 
     if uploaded_files:
         st.caption(f"{len(uploaded_files)} file(s) selected — namespace: `{namespace_input}`")

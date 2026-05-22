@@ -32,6 +32,19 @@ print('All Jina dependencies cached successfully.')" \
       || { echo "Attempt ${attempt} failed, retrying in 30s..."; sleep 30; }; \
     done
 
+# ── Pre-download CLIP model (used for multimodal RAG) ────────────────────────
+RUN for attempt in 1 2 3 4 5; do \
+      echo "Downloading CLIP model (attempt ${attempt}/5)..." && \
+      HF_TOKEN="${HF_TOKEN}" HUGGING_FACE_HUB_TOKEN="${HF_TOKEN}" \
+        python -c "\
+from transformers import CLIPModel, CLIPProcessor; \
+CLIPModel.from_pretrained('openai/clip-vit-base-patch32'); \
+CLIPProcessor.from_pretrained('openai/clip-vit-base-patch32'); \
+print('CLIP model cached successfully.')" \
+      && break \
+      || { echo "Attempt ${attempt} failed, retrying in 30s..."; sleep 30; }; \
+    done
+
 COPY . .
 
 EXPOSE 8000

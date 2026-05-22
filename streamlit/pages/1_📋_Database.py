@@ -9,6 +9,7 @@ API_BASE = os.getenv("API_BASE", "http://localhost:8001/rag")
 MODELS = {
     "azure": "☁️ Azure text-embedding-3-large (3072 dims)",
     "jina":  "🤖 JinaAI jina-embeddings-v3 (1024 dims)",
+    "clip":  "🖼️ CLIP clip-vit-base-patch32 (512 dims) — Multimodal",
 }
 
 st.set_page_config(page_title="Database — Pacca Doc Store", layout="wide", page_icon="📋")
@@ -45,12 +46,15 @@ if "by_model" not in stats_all:
 by_model = stats_all.get("by_model", {})
 azure_stats = by_model.get("azure", {"documents": 0, "chunks": 0})
 jina_stats  = by_model.get("jina",  {"documents": 0, "chunks": 0})
+clip_stats  = by_model.get("clip",  {"documents": 0, "chunks": 0})
 
-c1, c2, c3, c4 = st.columns(4)
+c1, c2, c3, c4, c5, c6 = st.columns(6)
 c1.metric("☁️ Azure Docs",    azure_stats["documents"])
 c2.metric("☁️ Azure Chunks",  azure_stats["chunks"])
 c3.metric("🤖 Jina Docs",     jina_stats["documents"])
 c4.metric("🤖 Jina Chunks",   jina_stats["chunks"])
+c5.metric("🖼️ CLIP Docs",     clip_stats["documents"])
+c6.metric("🖼️ CLIP Chunks",   clip_stats["chunks"])
 st.divider()
 
 # ── Document table ────────────────────────────────────────────────────────────
