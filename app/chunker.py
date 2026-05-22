@@ -32,7 +32,23 @@ def _load_documents(file_path: str):
     """Load documents using the appropriate LangChain loader based on file extension."""
     ext = file_path.lower().rsplit(".", 1)[-1]
     if ext == "pdf":
-        loader = PyPDFLoader(file_path)
+        try:
+            loader = PyPDFLoader(file_path)
+            return loader.load()
+        except Exception as exc:
+            msg = str(exc)
+            # pypdf raises this when cryptography is missing (should not happen now)
+            if "cryptography" in msg.lower():
+                raise RuntimeError(
+                    f"Failed to read PDF — the cryptography package is required: {msg}"
+                ) from exc
+            # PDF is protected by a user password
+            if "password" in msg.lower() or "encrypted" in msg.lower():
+                raise RuntimeError(
+                    "This PDF is password-protected. "
+                    "Please remove the password before uploading."
+                ) from exc
+            raise
     elif ext == "docx":
         loader = Docx2txtLoader(file_path)
     else:

@@ -12,6 +12,7 @@ transformers==4.49.0  # for jinaai/jina-embeddings-v3
 openai
 python-dotenv
 pypdf
+cryptography>=3.1
 python-docx
 docx2txt
 langchain-community
