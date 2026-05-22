@@ -121,12 +121,21 @@ def _extract_pdf_images(pdf_path: str, progress_cb=None) -> List[Dict[str, Any]]
                     img_info["image_id"], fb_exc,
                 )
 
-        img_info["caption"] = caption or f"[Image: {img_info['image_id']}]"
-        logger.info(
-            "multimodal_ingest: captioned %s — %d chars",
-            img_info["image_id"], len(img_info["caption"]),
-        )
+        img_info["caption"] = caption or ""
+        if not img_info["caption"]:
+            logger.warning(
+                "multimodal_ingest: all caption fallbacks failed for %s — image will be skipped",
+                img_info["image_id"],
+            )
+        else:
+            logger.info(
+                "multimodal_ingest: captioned %s — %d chars",
+                img_info["image_id"], len(img_info["caption"]),
+            )
 
+    # Filter out images with no usable caption — embedding a placeholder like
+    # "[Image: page_0_img_0]" produces a junk vector that pollutes search results.
+    images = [img for img in images if img["caption"]]
     return images
 
 
@@ -184,8 +193,14 @@ def multimodal_ingest_file(
     init_schema(_CLIP_MODEL)
 
     # ── Text extraction ───────────────────────────────────────────────────────
+    # CLIP's text encoder truncates at 77 tokens (~300 chars).  Use smaller
+    # chunks so the full text of each chunk is actually embedded, not silently
+    # cut off.  This prevents the second half of large chunks from being
+    # invisible to vector search.
     _progress("chunking")
-    text_chunks, text_meta_list = paragraph_chunks_with_meta(file_path)
+    text_chunks, text_meta_list = paragraph_chunks_with_meta(
+        file_path, chunk_size=300, chunk_overlap=50,
+    )
     _progress("chunking_done", chunks=len(text_chunks))
 
     # ── Image extraction (PDF only) ───────────────────────────────────────────
@@ -279,7 +294,7 @@ def multimodal_ingest_file(
         all_items.append({
             "page":       img_info["page"],
             "sort_order": 1,   # image after text on the same page
-            "chunk":      img_info["caption"] or f"[Image: {img_info['image_id']}]",
+            "chunk":      img_info["caption"],
             "emb":        emb,
             "meta":       img_meta,
         })

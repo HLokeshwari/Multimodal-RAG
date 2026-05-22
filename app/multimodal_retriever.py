@@ -21,15 +21,18 @@ behaviour for both modalities automatically.
 """
 
 from typing import Any, Dict, List, Optional
+import os
 
 from db import get_conn, get_table, release_conn
 from embedder import clip_embed_query
+
+_ENABLE_TRIGRAM = os.getenv("ENABLE_TRIGRAM_SEARCH", "").lower() in ("1", "true", "yes")
 
 
 def multimodal_search(
     query: str,
     top_k: int = 5,
-    candidates: int = 30,
+    candidates: int = 100,
     rrf_k: int = 60,
     namespace: Optional[str] = None,
     filter_docs: Optional[List[str]] = None,
@@ -41,7 +44,7 @@ def multimodal_search(
 
     Args:
         query:       Natural-language query string.
-        top_k:       Number of results to return.
+        top_k:       Number of results to return (capped at 50).
         candidates:  Pool size for each search leg before RRF fusion.
         rrf_k:       RRF smoothing constant (higher = flatter re-ranking).
         namespace:   Restrict search to this namespace.
@@ -55,6 +58,7 @@ def multimodal_search(
             id, doc_name, namespace, chunk_index, chunk,
             metadata, score (RRF score), type
     """
+    top_k = min(top_k, 50)
     table = get_table("clip")
     qvec  = clip_embed_query(query)
 
@@ -80,41 +84,72 @@ def multimodal_search(
     # kw CTE:  already has WHERE tsv @@ … → append with AND
     kw_and    = (" AND " + " AND ".join(filter_parts)) if filter_parts else ""
 
-    # Parameter order matches the SQL placeholders below:
-    #   vec CTE  → qvec (OVER), *filter_vals, qvec (ORDER BY)
-    #   kw CTE   → query (ts_rank OVER), query (tsv @@), *filter_vals, query (ORDER BY)
-    #   final    → top_k
+    # Parameter order (dense-rank subquery approach):
+    #   vec subquery → qvec (distance), *filter_vals
+    #   kw subquery  → query (ts_rank), query (tsv @@), *filter_vals
+    #   trgm subquery (optional) → query (ILIKE), *filter_vals
+    #   final        → top_k
     params = (
-        [qvec] + filter_vals + [qvec]            # vec CTE
-        + [query, query] + filter_vals + [query]  # kw CTE
-        + [top_k]                                  # LIMIT
+        [qvec] + filter_vals                    # vec subquery
+        + [query, query] + filter_vals           # kw subquery
     )
 
+    # ── Optional trigram CTE for technical identifiers ────────────────────────
+    trgm_cte = ""
+    trgm_union = ""
+    if _ENABLE_TRIGRAM:
+        trgm_where = f"WHERE chunk ILIKE '%%' || %s || '%%'"
+        if filter_parts:
+            trgm_where += " AND " + " AND ".join(filter_parts)
+        trgm_cte = f""",
+        trgm AS (
+            SELECT id,
+                   ROW_NUMBER() OVER (ORDER BY similarity(chunk, %s) DESC) AS rnk
+            FROM (
+                SELECT id, chunk
+                FROM {table}
+                {trgm_where}
+                LIMIT {candidates}
+            ) t
+        )"""
+        trgm_union = f"""
+                UNION ALL
+                SELECT id, 1.0 / ({rrf_k} + rnk) AS score FROM trgm"""
+        params += [query, query] + filter_vals
+
+    params += [top_k]  # LIMIT
+
+    # Dense ranking: ROW_NUMBER is applied AFTER the LIMIT/filter subquery
+    # so ranks are always 1, 2, 3, ... (no gaps from filtered-out rows).
     sql = f"""
         WITH vec AS (
             SELECT id,
-                   ROW_NUMBER() OVER (ORDER BY embedding <=> %s) AS rnk
-            FROM {table}
-            {vec_where}
-            ORDER BY embedding <=> %s
-            LIMIT {candidates}
+                   ROW_NUMBER() OVER (ORDER BY dist) AS rnk
+            FROM (
+                SELECT id, embedding <=> %s AS dist
+                FROM {table}
+                {vec_where}
+                ORDER BY dist
+                LIMIT {candidates}
+            ) v
         ),
         kw AS (
             SELECT id,
-                   ROW_NUMBER() OVER (
-                       ORDER BY ts_rank(tsv, plainto_tsquery('english', %s)) DESC
-                   ) AS rnk
-            FROM {table}
-            WHERE tsv @@ plainto_tsquery('english', %s){kw_and}
-            ORDER BY ts_rank(tsv, plainto_tsquery('english', %s)) DESC
-            LIMIT {candidates}
-        ),
+                   ROW_NUMBER() OVER (ORDER BY score DESC) AS rnk
+            FROM (
+                SELECT id, ts_rank(tsv, plainto_tsquery('english', %s)) AS score
+                FROM {table}
+                WHERE tsv @@ plainto_tsquery('english', %s){kw_and}
+                ORDER BY score DESC
+                LIMIT {candidates}
+            ) k
+        ){trgm_cte},
         fused AS (
             SELECT id, SUM(score) AS score
             FROM (
                 SELECT id, 1.0 / ({rrf_k} + rnk) AS score FROM vec
                 UNION ALL
-                SELECT id, 1.0 / ({rrf_k} + rnk) AS score FROM kw
+                SELECT id, 1.0 / ({rrf_k} + rnk) AS score FROM kw{trgm_union}
             ) s
             GROUP BY id
         )

@@ -25,7 +25,7 @@ def _file_hash(path: str) -> str:
     with open(path, "rb") as f:
         for block in iter(lambda: f.read(65536), b""):
             h.update(block)
-    return h.hexdigest()[:16]
+    return h.hexdigest()
 
 
 def _load_documents(file_path: str):
@@ -59,7 +59,7 @@ def _load_documents(file_path: str):
 def paragraph_chunks_with_meta(
     file_path: str,
     chunk_size: int = 1000,
-    chunk_overlap: int = 200,
+    chunk_overlap: int = 300,
 ) -> Tuple[List[str], List[Dict[str, Any]]]:
     """
     Returns (chunks, meta_list) where meta_list[i] corresponds to chunks[i].
