@@ -55,6 +55,13 @@ jobs:
 
     - name: Deploy API Container App
       run: |
+        az containerapp registry set \
+          --name pacca-api-dev \
+          --resource-group paccadocstore-rg \
+          --server devacrglobal.azurecr.io \
+          --username ${{ secrets.ACR_USERNAME }} \
+          --password ${{ secrets.ACR_PASSWORD }}
+
         az containerapp update \
           --name pacca-api-dev \
           --resource-group paccadocstore-rg \
@@ -86,6 +93,13 @@ jobs:
 
     - name: Deploy UI Container App
       run: |
+        az containerapp registry set \
+          --name pacca-ui-dev \
+          --resource-group paccadocstore-rg \
+          --server devacrglobal.azurecr.io \
+          --username ${{ secrets.ACR_USERNAME }} \
+          --password ${{ secrets.ACR_PASSWORD }}
+
         az containerapp update \
           --name pacca-ui-dev \
           --resource-group paccadocstore-rg \
