@@ -44,13 +44,13 @@ jobs:
       run: |
         docker build -f Dockerfile.api \
           --build-arg HF_TOKEN="${{ secrets.HF_TOKEN }}" \
-          -t paccadocstoreacr.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }} .
+          -t devacrglobal.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }} .
         docker push devacrglobal.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }}
 
     - name: Build and push UI image
       run: |
         docker build -f Dockerfile.ui \
-          -t paccadocstoreacr.azurecr.io/pacca-ui:${{ steps.vars.outputs.TAG }} .
+          -t devacrglobal.azurecr.io/pacca-ui:${{ steps.vars.outputs.TAG }} .
         docker push devacrglobal.azurecr.io/pacca-ui:${{ steps.vars.outputs.TAG }}
 
     - name: Deploy API Container App
@@ -94,10 +94,3 @@ jobs:
           --max-replicas 1 \
           --set-env-vars \
             API_BASE="https://emidsmcpserver.calmdesert-5efdbf81.eastus.azurecontainerapps.io/rag"
-    - name: Purge old images (keep last 2)
-      run: |
-        az acr run \
-          --registry devacrglobal \
-          --cmd "acr purge --filter 'pacca-ui:.*' --ago 1d --keep 2 --untagged" \
-          --cmd "acr purge --filter 'pacca-api:.*' --ago 1d --keep 2 --untagged" \
-          /dev/null
