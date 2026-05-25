@@ -59,8 +59,7 @@ jobs:
           --name pacca-api-dev \
           --resource-group paccadocstore-rg \
           --server devacrglobal.azurecr.io \
-          --username ${{ secrets.ACR_USERNAME }} \
-          --password ${{ secrets.ACR_PASSWORD }}
+          --identity system
 
         az containerapp update \
           --name pacca-api-dev \
@@ -97,8 +96,7 @@ jobs:
           --name pacca-ui-dev \
           --resource-group paccadocstore-rg \
           --server devacrglobal.azurecr.io \
-          --username ${{ secrets.ACR_USERNAME }} \
-          --password ${{ secrets.ACR_PASSWORD }}
+          --identity system
 
         az containerapp update \
           --name pacca-ui-dev \
