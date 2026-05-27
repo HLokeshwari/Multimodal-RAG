@@ -42,22 +42,30 @@ jobs:
         az account set --subscription fa06ce29-ecbf-429a-8801-8c8aaed2fb33
         az extension add --name containerapp --upgrade --yes || az extension add --name containerapp --yes
 
-    - name: Build and push API image (ACR build)
-      run: |
-        az acr build \
-          --registry devacrglobal \
-          --image pacca-api:${{ steps.vars.outputs.TAG }} \
-          --file Dockerfile.api \
-          --build-arg HF_TOKEN="${{ secrets.HF_TOKEN }}" \
-          .
+    - name: Login to ACR
+      run: az acr login --name devacrglobal
 
-    - name: Build and push UI image (ACR build)
+    - name: Build and push API image
       run: |
-        az acr build \
-          --registry devacrglobal \
-          --image pacca-ui:${{ steps.vars.outputs.TAG }} \
-          --file Dockerfile.ui \
-          .
+        docker build -f Dockerfile.api \
+          --build-arg HF_TOKEN="${{ secrets.HF_TOKEN }}" \
+          -t devacrglobal.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }} .
+        docker push devacrglobal.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }}
+
+    - name: Build and push UI image
+      run: |
+        docker build -f Dockerfile.ui \
+          -t devacrglobal.azurecr.io/pacca-ui:${{ steps.vars.outputs.TAG }} .
+        docker push devacrglobal.azurecr.io/pacca-ui:${{ steps.vars.outputs.TAG }}
+
+    - name: Get ACR credentials
+      id: acr_creds
+      run: |
+        ACR_USER=$(az acr credential show -n devacrglobal --query username -o tsv)
+        ACR_PASS=$(az acr credential show -n devacrglobal --query "passwords[0].value" -o tsv)
+        echo "::add-mask::$ACR_PASS"
+        echo "ACR_USER=$ACR_USER" >> $GITHUB_OUTPUT
+        echo "ACR_PASS=$ACR_PASS" >> $GITHUB_OUTPUT
 
     - name: Deploy API Container App
       run: |
@@ -66,7 +74,8 @@ jobs:
           --resource-group paccadocstore-rg \
           --image devacrglobal.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }} \
           --registry-server devacrglobal.azurecr.io \
-          --registry-identity system \
+          --registry-username ${{ steps.acr_creds.outputs.ACR_USER }} \
+          --registry-password ${{ steps.acr_creds.outputs.ACR_PASS }} \
           --cpu 4.0 \
           --memory 8.0Gi \
           --set-env-vars \
@@ -99,7 +108,8 @@ jobs:
           --resource-group paccadocstore-rg \
           --image devacrglobal.azurecr.io/pacca-ui:${{ steps.vars.outputs.TAG }} \
           --registry-server devacrglobal.azurecr.io \
-          --registry-identity system \
+          --registry-username ${{ steps.acr_creds.outputs.ACR_USER }} \
+          --registry-password ${{ steps.acr_creds.outputs.ACR_PASS }} \
           --min-replicas 1 \
           --max-replicas 1 \
           --set-env-vars \
