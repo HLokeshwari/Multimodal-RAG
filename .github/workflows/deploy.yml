@@ -69,13 +69,17 @@ jobs:
 
     - name: Deploy API Container App
       run: |
+        az containerapp registry set \
+          --name pacca-api-dev \
+          --resource-group paccadocstore-rg \
+          --server devacrglobal.azurecr.io \
+          --username ${{ steps.acr_creds.outputs.ACR_USER }} \
+          --password ${{ steps.acr_creds.outputs.ACR_PASS }}
+
         az containerapp update \
           --name pacca-api-dev \
           --resource-group paccadocstore-rg \
           --image devacrglobal.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }} \
-          --registry-server devacrglobal.azurecr.io \
-          --registry-username ${{ steps.acr_creds.outputs.ACR_USER }} \
-          --registry-password ${{ steps.acr_creds.outputs.ACR_PASS }} \
           --cpu 4.0 \
           --memory 8.0Gi \
           --set-env-vars \
@@ -103,13 +107,17 @@ jobs:
 
     - name: Deploy UI Container App
       run: |
+        az containerapp registry set \
+          --name pacca-ui-dev \
+          --resource-group paccadocstore-rg \
+          --server devacrglobal.azurecr.io \
+          --username ${{ steps.acr_creds.outputs.ACR_USER }} \
+          --password ${{ steps.acr_creds.outputs.ACR_PASS }}
+
         az containerapp update \
           --name pacca-ui-dev \
           --resource-group paccadocstore-rg \
           --image devacrglobal.azurecr.io/pacca-ui:${{ steps.vars.outputs.TAG }} \
-          --registry-server devacrglobal.azurecr.io \
-          --registry-username ${{ steps.acr_creds.outputs.ACR_USER }} \
-          --registry-password ${{ steps.acr_creds.outputs.ACR_PASS }} \
           --min-replicas 1 \
           --max-replicas 1 \
           --set-env-vars \
