@@ -16,6 +16,9 @@ permissions:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    concurrency:
+      group: pacca-doc-store-deploy-${{ github.ref }}
+      cancel-in-progress: true
 
     steps:
     - name: Checkout Code
@@ -30,41 +33,40 @@ jobs:
     - name: Azure Login
       uses: azure/login@v2
       with:
+        auth-type: service_principal
         creds: ${{ secrets.AZURE_CREDENTIALS }}
 
     - name: Set subscription and install containerapp extension
+      timeout-minutes: 5
       run: |
         az account set --subscription fa06ce29-ecbf-429a-8801-8c8aaed2fb33
-        az extension add --name containerapp --upgrade --yes
+        az extension add --name containerapp --upgrade --yes || az extension add --name containerapp --yes
 
-    - name: Login to ACR
-      run: az acr login --name devacrglobal
-
-    - name: Build and push API image
+    - name: Build and push API image (ACR build)
       run: |
-        docker build -f Dockerfile.api \
+        az acr build \
+          --registry devacrglobal \
+          --image pacca-api:${{ steps.vars.outputs.TAG }} \
+          --file Dockerfile.api \
           --build-arg HF_TOKEN="${{ secrets.HF_TOKEN }}" \
-          -t devacrglobal.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }} .
-        docker push devacrglobal.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }}
+          .
 
-    - name: Build and push UI image
+    - name: Build and push UI image (ACR build)
       run: |
-        docker build -f Dockerfile.ui \
-          -t devacrglobal.azurecr.io/pacca-ui:${{ steps.vars.outputs.TAG }} .
-        docker push devacrglobal.azurecr.io/pacca-ui:${{ steps.vars.outputs.TAG }}
+        az acr build \
+          --registry devacrglobal \
+          --image pacca-ui:${{ steps.vars.outputs.TAG }} \
+          --file Dockerfile.ui \
+          .
 
     - name: Deploy API Container App
       run: |
-        az containerapp registry set \
-          --name pacca-api-dev \
-          --resource-group paccadocstore-rg \
-          --server devacrglobal.azurecr.io \
-          --identity system
-
         az containerapp update \
           --name pacca-api-dev \
           --resource-group paccadocstore-rg \
           --image devacrglobal.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }} \
+          --registry-server devacrglobal.azurecr.io \
+          --registry-identity system \
           --cpu 4.0 \
           --memory 8.0Gi \
           --set-env-vars \
@@ -92,16 +94,12 @@ jobs:
 
     - name: Deploy UI Container App
       run: |
-        az containerapp registry set \
-          --name pacca-ui-dev \
-          --resource-group paccadocstore-rg \
-          --server devacrglobal.azurecr.io \
-          --identity system
-
         az containerapp update \
           --name pacca-ui-dev \
           --resource-group paccadocstore-rg \
           --image devacrglobal.azurecr.io/pacca-ui:${{ steps.vars.outputs.TAG }} \
+          --registry-server devacrglobal.azurecr.io \
+          --registry-identity system \
           --min-replicas 1 \
           --max-replicas 1 \
           --set-env-vars \
