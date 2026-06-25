@@ -46,13 +46,18 @@ jobs:
       run: az acr login --name devacrglobal
 
     - name: Build and push API image
+      env:
+        DOCKER_BUILDKIT: "1"
+        HF_TOKEN: ${{ secrets.HF_TOKEN }}
       run: |
         docker build -f Dockerfile.api \
-          --build-arg HF_TOKEN="${{ secrets.HF_TOKEN }}" \
+          --secret id=hf_token,env=HF_TOKEN \
           -t devacrglobal.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }} .
         docker push devacrglobal.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }}
 
     - name: Build and push UI image
+      env:
+        DOCKER_BUILDKIT: "1"
       run: |
         docker build -f Dockerfile.ui \
           -t devacrglobal.azurecr.io/pacca-ui:${{ steps.vars.outputs.TAG }} .
