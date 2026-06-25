@@ -1,6 +1,11 @@
-FROM python:3.11-slim
+# CVE-2026-6100 (python): suppressed in .grype.yaml — app code does not use vulnerable
+# decompressor class instances. Re-pin to python:3.11.16-slim when published to fully close.
+FROM python:3.11.15-slim
 
 WORKDIR /app
+
+RUN apt-get update && apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY requirements-ui.txt .
 RUN pip install --no-cache-dir -r requirements-ui.txt
