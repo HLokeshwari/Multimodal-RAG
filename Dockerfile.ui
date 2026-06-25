@@ -1,19 +1,30 @@
-# CVE-2026-6100 (python): suppressed in .grype.yaml — app code does not use vulnerable
-# decompressor class instances. Re-pin to python:3.11.16-slim when published to fully close.
-FROM python:3.11.15-slim
+# Unpinned to python:3.11-slim so rebuilds always pick up the latest CPython security patch
+# (addresses CVE-2026-3644, CVE-2026-4224, CVE-2026-4786, CVE-2026-7210, CVE-2026-9669).
+FROM python:3.11-slim
 
 WORKDIR /app
+
+# IAC-006: run as non-root (CKV_DOCKER_3 / DS-0002)
+RUN useradd --create-home --uid 1000 appuser
 
 RUN apt-get update && apt-get upgrade -y \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements-ui.txt .
-RUN pip install --no-cache-dir -r requirements-ui.txt
+RUN pip install --no-cache-dir -r requirements-ui.txt && \
+    pip install --no-cache-dir \
+        "setuptools>=78.1.1" \
+        "wheel>=0.46.2" \
+        "jaraco.context>=6.1.0"
 
 COPY streamlit/ .
 
+# Fix ownership before dropping privileges (IAC-006)
+RUN chown -R appuser:appuser /app
+
 EXPOSE 8501
 
+USER appuser
 CMD ["python", "-m", "streamlit", "run", "app.py", \
      "--server.port=8501", \
      "--server.address=0.0.0.0", \

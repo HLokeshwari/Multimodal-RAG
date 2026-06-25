@@ -1,9 +1,12 @@
 # syntax=docker/dockerfile:1
-# CVE-2026-6100 (python): suppressed in .grype.yaml — app code does not use vulnerable
-# decompressor class instances. Re-pin to python:3.13.15-slim when published to fully close.
-FROM python:3.13.14-slim
+# Unpinned to python:3.13-slim so rebuilds always pick up the latest CPython security patch
+# (addresses CVE-2026-3298, CVE-2026-4786, CVE-2026-9669 and future 3.13.x advisories).
+FROM python:3.13-slim
 
 WORKDIR /app
+
+# IAC-005: run as non-root (CKV_DOCKER_3 / DS-0002)
+RUN useradd --create-home --uid 1000 appuser
 
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     libpq-dev gcc curl \
@@ -18,7 +21,7 @@ RUN grep -iv '^torch$' requirements.txt > requirements-no-torch.txt && \
     pip install --no-cache-dir -r requirements-no-torch.txt
 
 # ── Pre-download Jina model into the image so no runtime network call is needed ──
-ENV HF_HOME=/root/.cache/huggingface
+ENV HF_HOME=/home/appuser/.cache/huggingface
 RUN --mount=type=secret,id=hf_token,required=false \
     for attempt in 1 2 3 4 5; do \
       echo "Downloading Jina model + dependencies (attempt ${attempt}/5)..." && \
@@ -52,8 +55,12 @@ print('CLIP model cached successfully.')" \
 
 COPY . .
 
+# Fix ownership before dropping privileges (IAC-005)
+RUN chown -R appuser:appuser /app /home/appuser/.cache
+
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
   CMD curl -f http://localhost:8000/api/health || exit 1
 
+USER appuser
 CMD ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
