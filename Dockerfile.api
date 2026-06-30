@@ -60,7 +60,7 @@ print('CLIP model cached successfully.')" \
 #   ncurses-bin: CVE-2025-69720 (infocmp tool — not needed at runtime)
 # curl/libcurl4t64 are already absent — removed from the install step above.
 # Must run after all pip installs as some build scripts invoke perl during compilation.
-RUN apt-get purge -y perl perl-base ncurses-bin \
+RUN apt-get purge -y --allow-remove-essential perl perl-base ncurses-bin \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
