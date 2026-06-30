@@ -7,13 +7,19 @@ WORKDIR /app
 # IAC-006: run as non-root (CKV_DOCKER_3 / DS-0002)
 RUN useradd --create-home --uid 1000 appuser
 
+# CVE-2026-34182/34180/34181/34183/42764/45445/45447/7383/9076: upgrade openssl when patched version hits Debian repos
+# CVE-2026-42496 / CVE-2026-8376 / CVE-2026-42497 / CVE-2026-48962 / CVE-2026-9538: remove perl-base (not needed at runtime)
+# CVE-2025-69720: remove ncurses-bin (infocmp CLI tool — not needed at runtime)
 RUN apt-get update && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends openssl \
+    && apt-get purge -y perl perl-base ncurses-bin \
+    && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements-ui.txt .
 RUN pip install --no-cache-dir -r requirements-ui.txt && \
     pip install --no-cache-dir \
-        "setuptools>=78.1.1" \
+        "setuptools>=80.9.0" \
         "wheel>=0.46.2" \
         "jaraco.context>=6.1.0"
 

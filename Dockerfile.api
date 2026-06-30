@@ -9,7 +9,9 @@ WORKDIR /app
 RUN useradd --create-home --uid 1000 appuser
 
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
-    libpq-dev gcc curl \
+    libpq-dev gcc \
+    # CVE-2026-34182/34180/34181/34183/42764/45445/45447/7383/9076: explicitly upgrade openssl to pull patched version when available
+    openssl \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
@@ -53,14 +55,24 @@ print('CLIP model cached successfully.')" \
       || { echo "Attempt ${attempt} failed, retrying in 30s..."; sleep 30; }; \
     done
 
+# Remove packages not required at runtime to eliminate attack surface:
+#   perl/perl-base: CVE-2026-42496, CVE-2026-42497, CVE-2026-48962, CVE-2026-8376, CVE-2026-9538
+#   curl/libcurl4t64: CVE-2025-9086, CVE-2026-3805, CVE-2026-5773, CVE-2026-6276
+#   ncurses-bin: CVE-2025-69720 (infocmp tool — not needed at runtime)
+# Must run after all pip installs as some build scripts invoke perl/curl during compilation.
+RUN apt-get purge -y perl perl-base curl libcurl4t64 ncurses-bin \
+    && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY . .
 
 # Fix ownership before dropping privileges (IAC-005)
 RUN chown -R appuser:appuser /app /home/appuser/.cache
 
 EXPOSE 8000
+# curl removed (CVE-2025-9086, CVE-2026-3805, CVE-2026-5773, CVE-2026-6276) — use Python stdlib instead
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
-  CMD curl -f http://localhost:8000/api/health || exit 1
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=5)" || exit 1
 
 USER appuser
 CMD ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
