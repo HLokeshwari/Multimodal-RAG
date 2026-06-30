@@ -12,7 +12,7 @@ RUN useradd --create-home --uid 1000 appuser
 # CVE-2025-69720: remove ncurses-bin (infocmp CLI tool — not needed at runtime)
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends openssl \
-    && apt-get purge -y perl perl-base ncurses-bin \
+    && apt-get purge -y --allow-remove-essential perl perl-base ncurses-bin \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
