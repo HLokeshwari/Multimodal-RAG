@@ -1,6 +1,8 @@
-# Unpinned to python:3.11-slim so rebuilds always pick up the latest CPython security patch
-# (addresses CVE-2026-3644, CVE-2026-4224, CVE-2026-4786, CVE-2026-7210, CVE-2026-9669).
-FROM python:3.11-slim
+# Upgraded from 3.11-slim to 3.13-slim:
+#   - fixes CONT-1295/1296/1302/1303/1304/1305/1306/1307 (python 3.11 CVEs backported to 3.13 only)
+#   - aligns UI and API images on the same Python version
+# Unpinned so rebuilds always pick up the latest CPython security patch.
+FROM python:3.13-slim
 
 WORKDIR /app
 
@@ -17,7 +19,9 @@ RUN apt-get update && apt-get upgrade -y \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements-ui.txt .
-RUN pip install --no-cache-dir -r requirements-ui.txt && \
+# CVE-2025-8869 / CVE-2026-3219 / CVE-2026-6357: upgrade pip to >=26.1 before installing deps
+RUN pip install --no-cache-dir --upgrade "pip>=26.1" && \
+    pip install --no-cache-dir -r requirements-ui.txt && \
     pip install --no-cache-dir \
         "setuptools>=80.9.0" \
         "wheel>=0.46.2" \
