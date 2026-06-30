@@ -57,10 +57,10 @@ print('CLIP model cached successfully.')" \
 
 # Remove packages not required at runtime to eliminate attack surface:
 #   perl/perl-base: CVE-2026-42496, CVE-2026-42497, CVE-2026-48962, CVE-2026-8376, CVE-2026-9538
-#   curl/libcurl4t64: CVE-2025-9086, CVE-2026-3805, CVE-2026-5773, CVE-2026-6276
 #   ncurses-bin: CVE-2025-69720 (infocmp tool — not needed at runtime)
-# Must run after all pip installs as some build scripts invoke perl/curl during compilation.
-RUN apt-get purge -y perl perl-base curl libcurl4t64 ncurses-bin \
+# curl/libcurl4t64 are already absent — removed from the install step above.
+# Must run after all pip installs as some build scripts invoke perl during compilation.
+RUN apt-get purge -y perl perl-base ncurses-bin \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
