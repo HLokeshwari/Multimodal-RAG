@@ -12,8 +12,9 @@ RUN useradd --create-home --uid 1000 appuser
 # CVE-2026-34182/34180/34181/34183/42764/45445/45447/7383/9076: upgrade openssl when patched version hits Debian repos
 # CVE-2026-42496 / CVE-2026-8376 / CVE-2026-42497 / CVE-2026-48962 / CVE-2026-9538: remove perl-base (not needed at runtime)
 # CVE-2025-69720: remove ncurses-bin (infocmp CLI tool — not needed at runtime)
+# DAST-119/120: nginx reverse proxy adds X-Frame-Options + CSP headers (Streamlit/Tornado has no header hook)
 RUN apt-get update && apt-get upgrade -y \
-    && apt-get install -y --no-install-recommends openssl \
+    && apt-get install -y --no-install-recommends openssl nginx \
     && apt-get purge -y --allow-remove-essential perl perl-base ncurses-bin \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
@@ -28,6 +29,9 @@ RUN pip install --no-cache-dir --upgrade "pip>=26.1" && \
         "jaraco.context>=6.1.0"
 
 COPY streamlit/ .
+COPY streamlit/nginx.conf /app/nginx.conf
+COPY streamlit/startup.sh /app/startup.sh
+RUN chmod +x /app/startup.sh
 
 # Fix ownership before dropping privileges (IAC-006)
 RUN chown -R appuser:appuser /app
@@ -35,13 +39,5 @@ RUN chown -R appuser:appuser /app
 EXPOSE 8501
 
 USER appuser
-CMD ["python", "-m", "streamlit", "run", "app.py", \
-     "--server.port=8501", \
-     "--server.address=0.0.0.0", \
-     "--server.headless=true", \
-     "--server.fileWatcherType=none", \
-     "--server.enableCORS=false", \
-     "--server.enableXsrfProtection=false", \
-     "--server.maxUploadSize=1024", \
-     "--server.maxMessageSize=1024", \
-     "--browser.gatherUsageStats=false"]
+# nginx proxies :8501 → Streamlit on :8502 (internal), injecting security headers
+CMD ["/app/startup.sh"]
