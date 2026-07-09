@@ -1,0 +1,30 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Environment — injected at runtime via docker run --env-file or secrets
+.env
+
+# Git
+.git/
+.gitignore
+
+# Docs / misc
+README.md
+DOCUMENTATION.md
+CHUNKING_NOTES.txt
+*.md
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Model cache — mount as volume or bake separately
+.cache/
+models/

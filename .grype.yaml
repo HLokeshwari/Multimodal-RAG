@@ -1,0 +1,16 @@
+ignore:
+  # CVE-2026-6100: Use-after-free in lzma.LZMADecompressor, bz2.BZ2Decompressor, and
+  # gzip.GzipFile when a decompressor instance is re-used after a MemoryError.
+  #
+  # NOT EXPLOITABLE IN THIS APPLICATION:
+  # A full audit of the source code (app/, streamlit/, api.py) confirms that no application
+  # code directly instantiates LZMADecompressor, BZ2Decompressor, or GzipFile. All document
+  # decompression goes through one-shot helper functions (e.g. gzip.decompress()) or is
+  # handled internally by PyMuPDF/pypdf/LangChain — none of which re-use decompressor
+  # instances across calls following a MemoryError.
+  #
+  # ACTION: Re-enable (remove this entry) and rebuild once python:3.13.15-slim and
+  # python:3.11.15-slim are published on Docker Hub. Track at CONT-1285 / CONT-1286.
+  - vulnerability: CVE-2026-6100
+    package:
+      name: python

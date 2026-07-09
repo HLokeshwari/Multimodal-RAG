@@ -1,0 +1,26 @@
+streamlit
+requests
+fastapi
+uvicorn[standard]
+python-multipart
+psycopg[binary]
+psycopg-pool
+pgvector
+sentence-transformers
+torch
+transformers>=4.53.0  # >=4.53.0 required: fixes CVE-2025-14920–14930, CVE-2025-2099, CVE-2025-3263/3264/3933/5197/6051 (DEPS-142–155)
+setuptools>=78.1.1   # CVE-2025-47273 / GHSA-5rjg-fvgr-3xxf: path traversal in PackageIndex (CONT-1362)
+openai
+python-dotenv
+pypdf
+cryptography>=3.1
+python-docx
+docx2txt
+langchain-community
+langchain-text-splitters
+numpy
+einops
+lxml
+PyMuPDF        # fitz — PDF image extraction for multimodal RAG
+Pillow         # PIL images used by CLIP image encoder
+

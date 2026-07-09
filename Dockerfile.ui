@@ -1,0 +1,43 @@
+# Upgraded from 3.11-slim to 3.13-slim:
+#   - fixes CONT-1295/1296/1302/1303/1304/1305/1306/1307 (python 3.11 CVEs backported to 3.13 only)
+#   - aligns UI and API images on the same Python version
+# Unpinned so rebuilds always pick up the latest CPython security patch.
+FROM python:3.13-slim
+
+WORKDIR /app
+
+# IAC-006: run as non-root (CKV_DOCKER_3 / DS-0002)
+RUN useradd --create-home --uid 1000 appuser
+
+# CVE-2026-34182/34180/34181/34183/42764/45445/45447/7383/9076: upgrade openssl when patched version hits Debian repos
+# CVE-2026-42496 / CVE-2026-8376 / CVE-2026-42497 / CVE-2026-48962 / CVE-2026-9538: remove perl-base (not needed at runtime)
+# CVE-2025-69720: remove ncurses-bin (infocmp CLI tool — not needed at runtime)
+# DAST-119/120: nginx reverse proxy adds X-Frame-Options + CSP headers (Streamlit/Tornado has no header hook)
+RUN apt-get update && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends openssl nginx \
+    && apt-get purge -y --allow-remove-essential perl perl-base ncurses-bin \
+    && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements-ui.txt .
+# CVE-2025-8869 / CVE-2026-3219 / CVE-2026-6357: upgrade pip to >=26.1 before installing deps
+RUN pip install --no-cache-dir --upgrade "pip>=26.1" && \
+    pip install --no-cache-dir -r requirements-ui.txt && \
+    pip install --no-cache-dir \
+        "setuptools>=80.9.0" \
+        "wheel>=0.46.2" \
+        "jaraco.context>=6.1.0"
+
+COPY streamlit/ .
+COPY streamlit/nginx.conf /app/nginx.conf
+COPY streamlit/startup.sh /app/startup.sh
+RUN chmod +x /app/startup.sh
+
+# Fix ownership before dropping privileges (IAC-006)
+RUN chown -R appuser:appuser /app
+
+EXPOSE 8501
+
+USER appuser
+# nginx proxies :8501 → Streamlit on :8502 (internal), injecting security headers
+CMD ["/app/startup.sh"]

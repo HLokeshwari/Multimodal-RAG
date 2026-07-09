@@ -1,0 +1,129 @@
+name: Build and Deploy to Azure
+
+on:
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Image tag (defaults to git SHA)"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pacca-doc-store-deploy-${{ github.ref }}
+      cancel-in-progress: true
+
+    steps:
+    - name: Checkout Code
+      uses: actions/checkout@v4
+
+    - name: Set image tag
+      id: vars
+      run: |
+        TAG="${{ github.event.inputs.image_tag || github.sha }}"
+        echo "TAG=$TAG" >> $GITHUB_OUTPUT
+
+    - name: Azure Login
+      uses: azure/login@v2
+      with:
+        auth-type: service_principal
+        creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+    - name: Set subscription and install containerapp extension
+      timeout-minutes: 5
+      run: |
+        az account set --subscription fa06ce29-ecbf-429a-8801-8c8aaed2fb33
+        az extension add --name containerapp --upgrade --yes || az extension add --name containerapp --yes
+
+    - name: Login to ACR
+      run: az acr login --name devacrglobal
+
+    - name: Build and push API image
+      env:
+        DOCKER_BUILDKIT: "1"
+        HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      run: |
+        docker build -f Dockerfile.api \
+          --secret id=hf_token,env=HF_TOKEN \
+          -t devacrglobal.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }} .
+        docker push devacrglobal.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }}
+
+    - name: Build and push UI image
+      env:
+        DOCKER_BUILDKIT: "1"
+      run: |
+        docker build -f Dockerfile.ui \
+          -t devacrglobal.azurecr.io/pacca-ui:${{ steps.vars.outputs.TAG }} .
+        docker push devacrglobal.azurecr.io/pacca-ui:${{ steps.vars.outputs.TAG }}
+
+    - name: Get ACR credentials
+      id: acr_creds
+      run: |
+        ACR_USER=$(az acr credential show -n devacrglobal --query username -o tsv)
+        ACR_PASS=$(az acr credential show -n devacrglobal --query "passwords[0].value" -o tsv)
+        echo "::add-mask::$ACR_PASS"
+        echo "ACR_USER=$ACR_USER" >> $GITHUB_OUTPUT
+        echo "ACR_PASS=$ACR_PASS" >> $GITHUB_OUTPUT
+
+    - name: Deploy API Container App
+      run: |
+        az containerapp registry set \
+          --name pacca-api-dev \
+          --resource-group paccadocstore-rg \
+          --server devacrglobal.azurecr.io \
+          --username ${{ steps.acr_creds.outputs.ACR_USER }} \
+          --password ${{ steps.acr_creds.outputs.ACR_PASS }}
+
+        az containerapp update \
+          --name pacca-api-dev \
+          --resource-group paccadocstore-rg \
+          --image devacrglobal.azurecr.io/pacca-api:${{ steps.vars.outputs.TAG }} \
+          --cpu 4.0 \
+          --memory 8.0Gi \
+          --set-env-vars \
+            AZURE_API_KEY="${{ secrets.AZURE_API_KEY }}" \
+            AZURE_DEPLOYMENT_NAME="${{ secrets.AZURE_DEPLOYMENT_NAME }}" \
+            AZURE_API_BASE="${{ secrets.AZURE_API_BASE }}" \
+            AZURE_API_VERSION="${{ secrets.AZURE_API_VERSION }}" \
+            AZURE_EMBEDDINGS_TARGET_URI="${{ secrets.AZURE_EMBEDDINGS_TARGET_URI }}" \
+            AZURE_EMBEDDINGS_DEPLOYMENT="${{ secrets.AZURE_EMBEDDINGS_DEPLOYMENT }}" \
+            AZURE_EMBEDDINGS_API_VERSION="${{ secrets.AZURE_EMBEDDINGS_API_VERSION }}" \
+            AZURE_EMBEDDINGS_API_KEY="${{ secrets.AZURE_EMBEDDINGS_API_KEY }}" \
+            PG_HOST="${{ secrets.PG_HOST }}" \
+            PG_PORT="${{ secrets.PG_PORT }}" \
+            PG_DB="${{ secrets.PG_DB }}" \
+            PG_USER="${{ secrets.PG_USER }}" \
+            PG_PASSWORD="${{ secrets.PG_PASSWORD }}" \
+            EMBED_PROVIDER="azure" \
+            EMBED_DIM="${{ secrets.EMBED_DIM }}" \
+            EMBED_MODEL="${{ secrets.EMBED_MODEL }}" \
+            HF_HOME="/root/.cache/huggingface" \
+            HF_HUB_OFFLINE="1" \
+            PG_CONNECT_TIMEOUT="10" \
+            PG_POOL_MIN_SIZE="1" \
+            PG_POOL_MAX_SIZE="10"
+
+    - name: Deploy UI Container App
+      run: |
+        az containerapp registry set \
+          --name pacca-ui-dev \
+          --resource-group paccadocstore-rg \
+          --server devacrglobal.azurecr.io \
+          --username ${{ steps.acr_creds.outputs.ACR_USER }} \
+          --password ${{ steps.acr_creds.outputs.ACR_PASS }}
+
+        az containerapp update \
+          --name pacca-ui-dev \
+          --resource-group paccadocstore-rg \
+          --image devacrglobal.azurecr.io/pacca-ui:${{ steps.vars.outputs.TAG }} \
+          --min-replicas 1 \
+          --max-replicas 1 \
+          --set-env-vars \
+            API_BASE="https://emidsmcpserver.calmdesert-5efdbf81.eastus.azurecontainerapps.io/rag"
